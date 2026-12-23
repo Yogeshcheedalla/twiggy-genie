@@ -174,10 +174,32 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
     };
   }
   if (!search.restaurants?.length) {
-    // Retry without the budget so we can offer a real alternative instead of a dead end.
+    // Retry without the budget so a tight budget does not become a dead end.
     search = await run('search_restaurants', { cuisine: intent.cuisine ?? undefined, query: intent.restaurantName ?? undefined });
     if (!search.restaurants?.length) {
-      return { reply: `Nothing in ${profile.city} matches that with your diet and allergens. Try a different cuisine?`, calls, asked: true };
+      // Still nothing. Say why, and offer something safe rather than a shrug:
+      // "no results" is useless to a user who is hungry.
+      const wider = await run('search_restaurants', {});
+      const avoided = intent.allergens.length ? intent.allergens : (profile.allergens ?? []);
+      const reason = avoided.length
+        ? `everything that matched carries ${avoided.map((a) => a.replace('_', ' ')).join(' or ')}`
+        : intent.dishWord
+          ? `the ${intent.dishWord} on those menus does not fit a ${intent.diet ?? profile.diet} diet`
+          : 'nothing there fits your diet';
+      const alt = wider.restaurants?.[0];
+      if (alt) {
+        const altMenu = await run('get_menu', { restaurant_id: alt.id });
+        const safe = (altMenu.dishes ?? []).filter((d) => !d.blocked).sort((a, b) => b.rating - a.rating)[0];
+        if (safe) {
+          return {
+            reply: `Nothing ${intent.cuisine ?? 'matching'} in ${profile.city} is safe for you - ${reason}. I would rather not guess with an allergy. Closest safe alternative is ${safe.name} at ${alt.name}, ${rupees(safe.price)}, about ${safe.eta_minutes} minutes. Shall I add that instead?`,
+            calls,
+            asked: true,
+            refused: true,
+          };
+        }
+      }
+      return { reply: `Nothing in ${profile.city} fits that, and ${reason}. I am not going to guess with your allergies. Want to try a different cuisine?`, calls, asked: true, refused: true };
     }
     return {
       reply: `Nothing ${intent.cuisine ?? ''} fits ${rupees(intent.budget)} with your filters. Closest I have is ${search.restaurants[0].name} at about ${rupees(search.restaurants[0].cheapest_matching_dish)} a dish. Want me to go with that?`,

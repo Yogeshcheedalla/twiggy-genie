@@ -17,7 +17,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const PG = Boolean(process.env.DATABASE_URL);
+/**
+ * DATABASE_URL is the documented variable. POSTGRES_URL is accepted too: Neon's
+ * Vercel integration injects that name, and a rotated credential has to land
+ * somewhere the old value cannot shadow it. POSTGRES_URL wins when both are set.
+ */
+const PG_URL = process.env.POSTGRES_URL || process.env.DATABASE_URL || '';
+const PG = Boolean(PG_URL);
 
 let sqlite = null;
 let pool = null;
@@ -48,9 +54,9 @@ async function initPool() {
   const pgmod = await import('pg');
   const { Pool } = pgmod.default ?? pgmod;
   pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
+    connectionString: PG_URL,
     max: Number(process.env.PG_POOL_MAX || 5),
-    ssl: /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL) ? undefined : { rejectUnauthorized: false },
+    ssl: /localhost|127\.0\.0\.1/.test(PG_URL) ? undefined : { rejectUnauthorized: false },
   });
   return pool;
 }

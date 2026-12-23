@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.local
+*.db
+*.db-journal
+data/*.db
+.eval-state/
+eval-report.json
+.DS_Store
+npm-debug.log*
+data/*.db
+data/*.db-wal
+data/*.db-shm

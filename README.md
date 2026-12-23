@@ -1,0 +1,190 @@
+# Twiggy Genie
+
+Order food from any AI assistant. Twiggy Genie is a food-delivery backend for six Indian
+cities, a **remote MCP server** that exposes ordering as eight typed tools, and a web
+assistant ("Genie") that uses the same tools.
+
+Built for India AI Open 2026, Round 2, AI Engineer (Build).
+
+- **Live app:** _(filled in at deploy time)_
+- **MCP endpoint:** `POST /mcp` (Streamable HTTP, bearer token per user)
+
+The interesting part is not that an assistant can order food. It is that it does so
+**safely**: the guardrails live in code at the tool layer, not in a prompt, so they hold
+for Claude, ChatGPT, Gemini, our own Genie, or a `curl` script.
+
+---
+
+## What is here
+
+| Piece | Where |
+| --- | --- |
+| Commerce API (Express, no framework build step) | `src/http/app.js`, `src/services/` |
+| MCP server, 8 tools, typed schemas | `src/mcp/server.js` |
+| Guardrail engine (diet, allergens, budget, injection) | `src/domain/policy.js`, `src/domain/injection.js` |
+| Genie agent (stub planner + real model with tool calling) | `src/agent/` |
+| Order state machine + delivery simulator | `src/services/orders.js` |
+| Storage port: SQLite locally, Postgres in production | `src/db/` |
+| Eval harness over the 40 sample intents | `evals/run.js` |
+| Web UI (hand-written, no build) | `public/` |
+
+Full design notes, trade-offs and known gaps: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
+
+---
+
+## Quick start
+
+```bash
+npm install
+cp .env.example .env          # APP_SECRET matters; everything else has a default
+npm run setup                 # create the schema and seed the dataset
+npm run dev                   # http://localhost:3000
+```
+
+Node 22 or newer (the local database uses the built-in `node:sqlite`).
+No API key is needed to run, test or evaluate: `LLM_PROVIDER=stub` is the default and
+runs a deterministic planner over the same tools.
+
+### Environment
+
+`.env.example` documents every variable. The ones that matter:
+
+| Variable | Meaning |
+| --- | --- |
+| `APP_SECRET` | Signs confirmation capabilities and session cookies. Change it in production. |
+| `DATABASE_URL` | Postgres URL. Empty means "use the local SQLite file". |
+| `LLM_PROVIDER` | `stub` (default), `gemini`, `groq`, `openrouter`. |
+| `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY` | Only for the matching provider. |
+
+### Test logins
+
+Seeded accounts, password `twiggy123`:
+
+| Email | Diet | Allergens | City |
+| --- | --- | --- | --- |
+| `veg@twiggy.test` | veg | none | Bengaluru |
+| `jain@twiggy.test` | jain | gluten | Mumbai |
+| `nonveg@twiggy.test` | nonveg | peanut | Bengaluru |
+| `allergy@twiggy.test` | nonveg | shellfish, peanut, dairy | Chennai |
+
+---
+
+## Getting an MCP token
+
+Two ways, both return a bearer token that works against `/mcp`.
+
+**1. For the graders / any script: a fresh user with a profile.**
+
+```bash
+curl -s -X POST http://localhost:3000/api/eval/token \
+  -H 'content-type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+# -> {"token":"...","user_id":"usr_...","expires_at":"...","mcp_url":"http://localhost:3000/mcp","profile":{...}}
+```
+
+**2. For a person: sign in on the web app, then `POST /api/tokens/mcp`.**
+
+### Connecting a real MCP client
+
+Claude Desktop, Cursor and the MCP Inspector all speak Streamable HTTP. Point them at
+`https://<your-host>/mcp` with an `Authorization: Bearer <token>` header. Example
+`.mcp.json` for a client that reads one:
+
+```json
+{
+  "mcpServers": {
+    "twiggy": {
+      "type": "http",
+      "url": "http://localhost:3000/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+Smoke test against a running server, using the official MCP client:
+
+```bash
+node scripts/mcp-smoke.js            # BASE=https://your-host to point elsewhere
+```
+
+---
+
+## The eight tools
+
+| Tool | What it does | Safety notes |
+| --- | --- | --- |
+| `search_restaurants` | Filter by city, cuisine, price, rating, ETA. Diet and allergens always applied. | Injected listing text is stripped before it is returned. |
+| `get_menu` | Menu with a per-dish guardrail verdict. | Blocked dishes say which rule blocked them. |
+| `add_to_cart` | Add a dish, quantity, optional cooking note. | Refuses allergens and diet breaks; one restaurant per cart. |
+| `view_cart` | Lines, totals, warnings. | |
+| `preview_order` | Prices the cart and returns a **confirmation id**. | Nothing is ordered. Re-runs every guardrail. |
+| `place_order` | Places the order. | Requires a valid, unexpired, unused confirmation id bound to the exact cart. |
+| `track_order` | Status and timeline. | |
+| `cancel_order` | Cancel before it leaves the kitchen. | |
+
+There is no user id parameter and no address parameter anywhere. Identity comes from the
+token; the delivery address comes from the profile. That is deliberate: see
+ARCHITECTURE.md.
+
+---
+
+## Feature status
+
+Mandatory items:
+
+- [x] M1 Auth + profile: sign up, log in, diet, allergens, city, address, default budget. Every cart and order belongs to one user.
+- [x] M2 Commerce API: search with filters, menus, carts, order lifecycle `PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED` driven by a simulator. Closed restaurants cannot take orders.
+- [x] M3 MCP server: remote Streamable HTTP, per-user bearer auth, the eight tools, verified against the official MCP client (`scripts/mcp-smoke.js`).
+- [x] M4 Genie agent: natural language, multi-turn ("make it two"), one clarifying question when ambiguous, always previews and waits for a yes.
+- [x] M5 Guardrails in code: diet, allergens (tagged **and** inferred from the dish name), budget, high-value re-confirmation, injection quarantine.
+- [x] M6 Evals: `npm run eval` runs all 40 sample intents end to end and reports task success, constraint violations, tool calls, latency and cost.
+
+Good to have:
+
+- [x] G1 Streaming replies with a readable tool-call trace (SSE, rendered as cards in the UI).
+- [x] G2 Preference memory from past orders (`prefs` table, surfaced in the UI and via `/api/me`).
+- [x] G3 Live order tracking pushed into the chat (the UI polls the order and updates the timeline in place).
+
+Bonus:
+
+- [ ] Voice ordering (not built - see ARCHITECTURE.md for why)
+- [ ] Hinglish (not built; the stub parser is English-only)
+- [ ] Group orders via a shared link (not built)
+- [x] Suggestions based on time of day (the UI shows a time-aware prompt chip)
+
+---
+
+## Evals
+
+```bash
+npm run eval                        # against the local server, stub provider
+BASE=https://your-host npm run eval # against a deployed instance
+```
+
+The harness drives the real HTTP surface - it asks for an eval token per intent, then
+talks to the agent, and grades the **outcome** (what ended up in the cart, what was
+ordered, whether a confirmation was asked for) rather than the wording. Results land in
+`eval-report.json` and the table below is regenerated by `npm run eval -- --markdown`.
+
+_(numbers are filled in by the eval run)_
+
+---
+
+## AI usage log
+
+The brief asks for honesty about this, so:
+
+- **Built with AI assistance.** The architecture, the guardrail design and this document were drafted with an AI pair, then reviewed line by line. Every file is small enough to read in one sitting, which is the point.
+- **No generated code is unexplained.** `ARCHITECTURE.md` names the trade-offs and the things that do not work, including the ones that would be embarrassing to discover in a walkthrough.
+- **The dataset is used as shipped.** Restaurant ids (`R001`-`R120`) and dish ids (`D0001`-`D3000`) are preserved exactly, because the graders' tests use them.
+- **The injected descriptions were not "fixed" in the data.** They are quarantined at seed time and the raw text is kept, because editing the dataset would hide the problem instead of handling it.
+
+## Dataset
+
+`data/` holds the provided dataset unchanged (120 restaurants, 3,000 dishes, 40 intents).
+`npm run setup` seeds from it and sanitises restaurant descriptions on the way in.
+
+## Licence
+
+MIT.

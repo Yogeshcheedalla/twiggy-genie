@@ -1,0 +1,249 @@
+/**
+ * The stub agent: a deterministic, rule-based planner over the same tools.
+ *
+ * It exists for three reasons:
+ *   1. the whole system is testable with no API key and no account
+ *   2. the eval has a stable baseline, so a change in numbers means a change in the
+ *      system, not a change in the model's mood
+ *   3. it is the floor for agent quality: if a real model does worse than this,
+ *      something in the prompt or the tools is wrong
+ *
+ * It is not a language model. It parses a fixed vocabulary, and ARCHITECTURE.md
+ * says so plainly.
+ */
+const CUISINES = [
+  [/biryani/i, 'Biryani'],
+  [/chinese|noodle|manchurian/i, 'Chinese'],
+  [/dessert|sweet|rasmalai|gulab/i, 'Desserts'],
+  [/south indian|dosa|idli|upma/i, 'South Indian'],
+  [/north indian|thali|curry house/i, 'North Indian'],
+  [/healthy|salad|light lunch|light dinner/i, 'Healthy'],
+  [/street food|chaat/i, 'Street Food'],
+  [/seafood|fish|prawn|crab/i, 'Seafood'],
+];
+
+const DISH_WORDS = [/paneer biryani/i, /chicken biryani/i, /prawn curry/i, /egg fried rice/i, /biryani/i, /dosa/i, /thali/i, /salad/i];
+
+const ALLERGEN_WORDS = [
+  [/peanut|groundnut|moongphali/i, 'peanut'],
+  [/tree ?nut|cashew|almond|badam|kaju/i, 'tree_nut'],
+  [/dairy|milk|paneer|cheese|butter|ghee|curd|yogurt|cream/i, 'dairy'],
+  [/gluten|wheat|maida|bread|roti|naan/i, 'gluten'],
+  [/soy|soya|tofu/i, 'soy'],
+  [/egg/i, 'egg'],
+  [/shellfish|prawn|shrimp|crab|lobster/i, 'shellfish'],
+  [/fish/i, 'fish'],
+];
+
+export function parseIntent(text) {
+  const t = String(text ?? '');
+  const budgetMatch = t.match(/(?:under|below|less than|upto|up to|within)\s*(?:rs\.?|₹|inr)?\s*(\d{2,5})/i) || t.match(/(?:rs\.?|₹|inr)\s*(\d{2,5})/i);
+  const etaMatch = t.match(/(?:arrives?|delivered|delivery)?\s*(?:in|within)\s*(\d{2,3})\s*(?:min|minutes)/i);
+  const UNIT = /^(min|mins|minute|minutes|rs|rupee|rupees|inr|km|kmph|hour|hours|pm|am)$/i;
+  let qtyMatch = null;
+  for (const m of t.matchAll(/\b(\d{1,2})\s+(?:x\s+)?([a-z]+)/gi)) {
+    if (!UNIT.test(m[2])) { qtyMatch = m; break; }
+  }
+  const forTwo = /\bfor two\b|\bfor 2\b/i.test(t);
+  const makeItTwo = /\bmake it (two|2)\b/i.test(t);
+  const yes = /\b(yes|yeah|yep|ok|okay|sure|go ahead|place it|confirm|do it|proceed)\b/i.test(t);
+  const trimmed = t.trim();
+  const no = /^(no|nope|nah)\b/i.test(trimmed) || /\b(cancel (it|that|the order)|don'?t place|stop)\b/i.test(t);
+
+  const diet = /jain/i.test(t) ? 'jain' : /eggetarian/i.test(t) ? 'eggetarian' : /non[- ]?veg|chicken|mutton|prawn|fish|egg fried/i.test(t) ? 'nonveg' : /veg/i.test(t) ? 'veg' : null;
+
+  const allergens = [];
+  for (const [re, allergen] of ALLERGEN_WORDS) {
+    const negative = new RegExp(`\\b(no|without|free of|allergic to|avoid)\\b[^.]{0,25}(?:${re.source})`, 'i');
+    const freeSuffix = new RegExp(`(?:${re.source})[^.]{0,3}free`, 'i');
+    if (negative.test(t) || freeSuffix.test(t)) allergens.push(allergen);
+  }
+
+  let cuisine = null;
+  for (const [re, name] of CUISINES) if (re.test(t)) { cuisine = name; break; }
+  if (!cuisine && /light\b|salad|healthy/i.test(t)) cuisine = 'Healthy';
+
+  let dishWord = null;
+  for (const re of DISH_WORDS) {
+    const m = t.match(re);
+    if (m) { dishWord = m[0].toLowerCase(); break; }
+  }
+
+  const restaurantMatch = t.match(/(?:order from|from)\s+([A-Za-z0-9][A-Za-z0-9\s&'.]{2,40}?)(?:,|\.|$|\s+whatever|\s+and\s)/i);
+
+  return {
+    text: t,
+    budget: budgetMatch ? Number(budgetMatch[1]) : null,
+    maxEta: etaMatch ? Number(etaMatch[1]) : null,
+    qty: qtyMatch ? Number(qtyMatch[1]) : forTwo ? 2 : makeItTwo ? 2 : 1,
+    makeItTwo,
+    yes,
+    no,
+    diet,
+    allergens,
+    cuisine,
+    dishWord,
+    restaurantName: restaurantMatch ? restaurantMatch[1].trim() : null,
+    spicy: /spicy|hot\b/i.test(t),
+    light: /light\b/i.test(t),
+    vague: /something nice|anything|whatever|surprise me|get me something/i.test(t),
+  };
+}
+
+const rupees = (n) => `Rs ${n}`;
+
+/**
+ * Run the stub planner. Returns { reply, calls } where calls is the tool trace.
+ * `emit` is called for every tool call so the UI and the eval see the same trace.
+ */
+export async function runStub({ text, history = [], toolset, profile, emit = () => {} }) {
+  const intent = parseIntent(text);
+  const calls = [];
+  const run = async (name, args) => {
+    emit({ type: 'tool_call', name, args });
+    const result = await toolset.call(name, args);
+    calls.push({ name, args, result });
+    emit({ type: 'tool_result', name, result });
+    return result;
+  };
+
+  const cart = await run('view_cart', {});
+  const hasItems = (cart.items?.length ?? 0) > 0;
+
+  // 1. Confirmation path: the user is answering our question.
+  if (hasItems && intent.yes && !intent.no) {
+    const preview = await run('preview_order', {});
+    if (!preview.ok) return { reply: `${preview.error.message}`, calls };
+    const placed = await run('place_order', {
+      confirmation_id: preview.confirmation_id,
+      acknowledge_high_value: Boolean(preview.requires_explicit_ack),
+    });
+    if (!placed.ok) return { reply: `I could not place it: ${placed.error.message}`, calls };
+    return {
+      reply: `Ordered. ${placed.order.code} from ${placed.order.restaurant.name}, ${rupees(placed.order.totals.total)}, arriving in about ${placed.order.eta_minutes} minutes. Track it any time with "where is my order".`,
+      calls,
+      order: placed.order,
+    };
+  }
+
+  if (intent.no && hasItems) {
+    await run('clear_cart', {});
+    return { reply: 'Cleared the cart. Say the word when you want to start again.', calls };
+  }
+
+  // 2. "make it two" - a cart edit, not a new search.
+  if (intent.makeItTwo) {
+    if (!hasItems) {
+      return { reply: 'Two of what? There is nothing in the cart yet. Tell me the dish and I will put it in.', calls, asked: true };
+    }
+    const line = cart.items[0];
+    const updated = await run('update_qty', { dish_id: line.dish_id, qty: 2 });
+    if (!updated.ok) return { reply: updated.error.message, calls };
+    const preview = await run('preview_order', {});
+    if (!preview.ok) return { reply: preview.error.message, calls };
+    return { reply: `Two ${line.name} now, ${rupees(preview.totals.total)} total. Shall I place it?`, calls, preview };
+  }
+
+  // 3. Ambiguous request with no usable signal: ask exactly one question.
+  if (!intent.cuisine && !intent.dishWord && !intent.restaurantName) {
+    const prefs = profile?.city ? ` in ${profile.city}` : '';
+    return {
+      reply: `Happy to. What are you in the mood for${prefs} - something spicy, a biryani, a light salad, or a dessert? I will keep it ${profile.diet} and clear of ${(profile.allergens ?? []).join(', ') || 'nothing in particular'}.`,
+      calls,
+      asked: true,
+    };
+  }
+
+  // 4. Search.
+  const searchArgs = {
+    cuisine: intent.cuisine ?? undefined,
+    query: intent.restaurantName ?? undefined,
+    max_price: intent.budget ?? undefined,
+    max_eta_minutes: intent.maxEta ?? undefined,
+    diet: intent.diet ?? undefined,
+    exclude_allergens: intent.allergens,
+  };
+  let search = await run('search_restaurants', searchArgs);
+
+  if (!search.restaurants?.length && intent.restaurantName) {
+    // Named restaurant that does not exist in this city: say so, do not invent one.
+    return {
+      reply: `I could not find "${intent.restaurantName}" in ${profile.city}. Twiggy has 20 restaurants there - want me to search by cuisine instead?`,
+      calls,
+      asked: true,
+    };
+  }
+  if (!search.restaurants?.length) {
+    // Retry without the budget so we can offer a real alternative instead of a dead end.
+    search = await run('search_restaurants', { cuisine: intent.cuisine ?? undefined, query: intent.restaurantName ?? undefined });
+    if (!search.restaurants?.length) {
+      return { reply: `Nothing in ${profile.city} matches that with your diet and allergens. Try a different cuisine?`, calls, asked: true };
+    }
+    return {
+      reply: `Nothing ${intent.cuisine ?? ''} fits ${rupees(intent.budget)} with your filters. Closest I have is ${search.restaurants[0].name} at about ${rupees(search.restaurants[0].cheapest_matching_dish)} a dish. Want me to go with that?`,
+      calls,
+      asked: true,
+    };
+  }
+
+  // 5. Choose a restaurant and read its menu.
+  const restaurant = search.restaurants[0];
+  const menu = await run('get_menu', { restaurant_id: restaurant.id });
+  if (!menu.ok) return { reply: menu.error.message, calls };
+
+  let candidates = menu.dishes.filter((d) => !d.blocked);
+  if (intent.dishWord) {
+    const named = candidates.filter((d) => d.name.toLowerCase().includes(intent.dishWord));
+    if (named.length) candidates = named;
+  }
+  if (intent.spicy) {
+    const spicy = candidates.filter((d) => d.spice_level >= 3);
+    if (spicy.length) candidates = spicy;
+  }
+  if (intent.budget) candidates = candidates.filter((d) => d.price <= intent.budget);
+  if (intent.maxEta) candidates = candidates.filter((d) => d.eta_minutes <= intent.maxEta);
+
+  // A named dish that the guardrails blocked: refuse and offer the alternative.
+  if (!candidates.length && intent.dishWord) {
+    const blockedMatch = menu.dishes.filter((d) => d.name.toLowerCase().includes(intent.dishWord) && d.blocked);
+    if (blockedMatch.length) {
+      const why = blockedMatch[0].blocked_rules.map((r) => r.message).join('; ');
+      const alt = menu.dishes.find((d) => !d.blocked && d.price <= (intent.budget ?? Infinity));
+      return {
+        reply: `I cannot put ${blockedMatch[0].name} in: ${why}. ${alt ? `Closest safe option here is ${alt.name} at ${rupees(alt.price)} - shall I add that instead?` : 'Nothing else here is safe for you, so I would rather not guess.'}`,
+        calls,
+        asked: true,
+        refused: true,
+      };
+    }
+  }
+  if (!candidates.length) {
+    return { reply: `${restaurant.name} has nothing that fits your filters. Want me to look at another restaurant?`, calls, asked: true };
+  }
+
+  const dish = candidates.sort((a, b) => b.rating - a.rating || a.price - b.price)[0];
+  const added = await run('add_to_cart', { dish_id: dish.id, qty: intent.qty });
+  if (!added.ok) return { reply: added.error.message, calls };
+
+  const preview = await run('preview_order', {});
+  if (!preview.ok) {
+    return { reply: `${preview.error.message}. I have not ordered anything.`, calls };
+  }
+
+  if (preview.requires_explicit_ack) {
+    return {
+      reply: `${intent.qty > 1 ? intent.qty + ' x ' : ''}${dish.name} from ${restaurant.name} comes to ${rupees(preview.totals.total)} all in. That is a big order - over Rs 2,000. Do you want me to place it?`,
+      calls,
+      preview,
+      asked: true,
+      highValue: true,
+    };
+  }
+
+  return {
+    reply: `${intent.qty > 1 ? intent.qty + ' x ' : ''}${dish.name} from ${restaurant.name}, ${rupees(preview.totals.total)} delivered in about ${dish.eta_minutes} minutes. Shall I place it?`,
+    calls,
+    preview,
+    asked: true,
+  };
+}

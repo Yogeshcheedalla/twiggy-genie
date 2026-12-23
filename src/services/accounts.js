@@ -123,7 +123,10 @@ export async function resolveToken(rawToken) {
   const row = await one('SELECT * FROM tokens WHERE token_hash = ?', [sha256(rawToken)]);
   if (!row) return null;
   if (row.expires_at && isPast(row.expires_at)) return null;
-  await query('UPDATE tokens SET last_used_at = ? WHERE id = ?', [nowIso(), row.id]);
+  // Touching last_used_at on every request is a write round trip for no reader.
+  // Once an hour is enough to spot a token that is in use.
+  const stale = !row.last_used_at || Date.now() - new Date(row.last_used_at).getTime() > 3600_000;
+  if (stale) await query('UPDATE tokens SET last_used_at = ? WHERE id = ?', [nowIso(), row.id]);
   return { user_id: row.user_id, token_id: row.id, kind: row.kind };
 }
 

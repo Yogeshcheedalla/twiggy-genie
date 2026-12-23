@@ -31,9 +31,19 @@ export async function getCartView(userId, profile = {}) {
   }
   const restaurant = cart.restaurant_id ? await getRestaurant(cart.restaurant_id) : null;
   const rows = await itemsOf(cart.id);
+  // One query for every dish on the cart, not one per line: on a hosted database
+  // each of those is a network round trip, and a cart of six lines was six of them.
+  const dishes = new Map();
+  if (rows.length) {
+    const { rows: dishRows } = await query(
+      `SELECT * FROM dishes WHERE id IN (${rows.map(() => '?').join(',')})`,
+      rows.map((r) => r.dish_id),
+    );
+    for (const d of dishRows) dishes.set(d.id, rowToDish(d));
+  }
   const items = [];
   for (const row of rows) {
-    const dish = await getDish(row.dish_id);
+    const dish = dishes.get(row.dish_id) ?? null;
     const violations = dish ? checkDish(dish, profile) : [{ rule: 'DISH_GONE', message: 'Dish is no longer on the menu' }];
     items.push({
       line_id: row.id,

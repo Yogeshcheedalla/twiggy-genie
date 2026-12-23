@@ -1,9 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "outputDirectory": "public",
-  "functions": {
-    "api/[...path].js": { "memory": 1024, "maxDuration": 60 },
-    "api/mcp.js": { "memory": 1024, "maxDuration": 60 }
-  }
+  "version": 2,
+  "builds": [{ "src": "api/index.js", "use": "@vercel/node" }],
+  "routes": [{ "src": "/(.*)", "dest": "/api/index.js" }]
 }

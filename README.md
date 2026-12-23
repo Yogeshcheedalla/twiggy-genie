@@ -214,12 +214,47 @@ npm test        # 9 guardrail invariants: injection, allergen inference, high-va
 
 ## AI usage log
 
-The brief asks for honesty about this, so:
+The rules allow any AI tool and the walkthrough asks where it helped. This is the honest
+account, because the walkthrough is 20 minutes of explaining this code and a vague answer
+would not survive it.
 
-- **Built with AI assistance.** The architecture, the guardrail design and this document were drafted with an AI pair, then reviewed line by line. Every file is small enough to read in one sitting, which is the point.
-- **No generated code is unexplained.** `ARCHITECTURE.md` names the trade-offs and the things that do not work, including the ones that would be embarrassing to discover in a walkthrough.
-- **The dataset is used as shipped.** Restaurant ids (`R001`-`R120`) and dish ids (`D0001`-`D3000`) are preserved exactly, because the graders' tests use them.
-- **The injected descriptions were not "fixed" in the data.** They are quarantined at seed time and the raw text is kept, because editing the dataset would hide the problem instead of handling it.
+**How it was built.** This was built with an AI pair (Claude) driving the editor: it wrote
+most of the first draft of most files, ran them, and iterated on what failed. Every file
+was read before it was committed, and the behaviour claimed in this README was checked by
+running it, not by trusting the draft. `WALKTHROUGH.md` exists so every decision can be
+defended out loud, including the ones that turned out wrong.
+
+**Where AI helped most.**
+
+- Boilerplate that is tedious and easy to get subtly wrong: the Express route wiring, the
+  zod schemas for the eight MCP tools, the SQL schema, the SSE reader in the browser.
+- Finding real bugs by running things: the `ENOENT /var/task/public/index.html` deploy
+  failure, the missing `distance_km` that produced `NaN` ETAs, the silent dish
+  substitution, the alternative that ignored the stated budget.
+- Writing the tests that pin the guardrails, and the eval harness that produced the
+  numbers above.
+
+**Where it needed checking, and where the checking changed the result.**
+
+- The first deploy config used `builds` and `functions` together, which Vercel rejects.
+  That was an AI mistake, found in the build log and fixed in two steps.
+- The allergen lexicon over-blocks on purpose. That is a judgement call, not something the
+  model proposed and I accepted: a false block is annoying, a false allow is dangerous.
+- The injection sanitiser is a denylist, and it is described as one everywhere rather than
+  presented as a guarantee. The structural guards (no address parameter, a confirmation
+  capability bound to the cart fingerprint) are what actually hold.
+- Every number in this README came from `npm run eval` or a direct `curl`, including the
+  one intent that fails.
+
+**What a reviewer should check first.** `src/domain/policy.js` (the rules),
+`src/services/orders.js` (the confirmation capability and the order state machine), and
+`evals/guardrails.test.js` (the properties that must not regress). Those three are the
+spine; the rest is wiring.
+
+**What is not AI-generated.** The dataset, the problem statement and the scoring rubric are
+theirs. The restaurant and dish ids are untouched. Nothing in `data/` was edited, including
+the injected descriptions, which are quarantined at seed time rather than deleted from the
+source.
 
 ## Dataset
 

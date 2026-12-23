@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Twiggy Genie</title>
+<meta name="description" content="Order food from any AI assistant. Twiggy Genie: commerce API, MCP server and agent with guardrails in code." />
+<link rel="stylesheet" href="/styles.css" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍜</text></svg>" />
+</head>
+<body>
+<div id="boot" class="boot">Loading Twiggy Genie…</div>
+
+<!-- ---------------------------------------------------------------- auth -->
+<section id="auth" class="auth hidden">
+  <div class="auth-card">
+    <div class="brand big"><span class="dot"></span> Twiggy <em>Genie</em></div>
+    <p class="lede">Order food by talking to it. Every order is checked against your diet, your allergies and your budget — in code, before anything is placed.</p>
+    <div class="tabs">
+      <button class="tab active" data-tab="login">Sign in</button>
+      <button class="tab" data-tab="signup">Create account</button>
+    </div>
+    <form id="login-form" class="form">
+      <label>Email <input type="email" name="email" autocomplete="username" required /></label>
+      <label>Password <input type="password" name="password" autocomplete="current-password" required /></label>
+      <button class="primary" type="submit">Sign in</button>
+    </form>
+    <form id="signup-form" class="form hidden">
+      <label>Name <input name="name" autocomplete="name" required /></label>
+      <label>Email <input type="email" name="email" autocomplete="username" required /></label>
+      <label>Password <input type="password" name="password" autocomplete="new-password" minlength="6" required /></label>
+      <div class="row">
+        <label>City
+          <select name="city">
+            <option>Bengaluru</option><option>Mumbai</option><option>Delhi</option>
+            <option>Hyderabad</option><option>Chennai</option><option>Pune</option>
+          </select>
+        </label>
+        <label>Diet
+          <select name="diet">
+            <option value="veg">Veg</option><option value="jain">Jain</option>
+            <option value="eggetarian">Eggetarian</option><option value="nonveg">Non-veg</option>
+          </select>
+        </label>
+      </div>
+      <label>Address <input name="address_line" placeholder="Flat, street, area" /></label>
+      <button class="primary" type="submit">Create account</button>
+    </form>
+    <div class="demo">
+      <span>Or try a seeded account:</span>
+      <button data-demo="veg@twiggy.test">veg</button>
+      <button data-demo="jain@twiggy.test">jain</button>
+      <button data-demo="allergy@twiggy.test">allergy</button>
+    </div>
+    <p class="fine">All demo passwords are <code>twiggy123</code>.</p>
+  </div>
+</section>
+
+<!-- ----------------------------------------------------------------- app -->
+<main id="app" class="app hidden">
+  <header class="topbar">
+    <div class="brand"><span class="dot"></span> Twiggy <em>Genie</em></div>
+    <div class="chips" id="profile-chips"></div>
+    <div class="top-actions">
+      <button id="btn-restaurants" class="ghost">Browse</button>
+      <button id="btn-profile" class="ghost">Profile</button>
+      <button id="btn-logout" class="ghost">Sign out</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <section class="chat-pane">
+      <div id="thread" class="thread" aria-live="polite"></div>
+      <div class="composer">
+        <div id="suggestions" class="suggestions"></div>
+        <form id="chat-form">
+          <input id="chat-input" placeholder="Order something spicy under 300 that arrives in 30 minutes, no peanuts" autocomplete="off" />
+          <button class="primary" type="submit" id="send">Send</button>
+        </form>
+      </div>
+    </section>
+
+    <aside class="side">
+      <div class="card" id="cart-card">
+        <div class="card-head"><h2>Cart</h2><button class="link" id="btn-clear">clear</button></div>
+        <div id="cart-body" class="muted">Nothing yet.</div>
+        <div id="cart-totals" class="totals"></div>
+        <button class="primary wide" id="btn-place" disabled>Preview &amp; place order</button>
+        <p class="fine" id="place-note">The button gets a confirmation id from <code>preview_order</code>, then places it. Nothing is ordered without one.</p>
+      </div>
+
+      <div class="card hidden" id="order-card">
+        <div class="card-head"><h2>Live order</h2><span id="order-code" class="pill"></span></div>
+        <ol id="order-timeline" class="timeline"></ol>
+        <div class="order-foot"><span id="order-eta" class="muted"></span><button class="link" id="btn-cancel">cancel</button></div>
+      </div>
+
+      <div class="card hidden" id="browse-card">
+        <div class="card-head"><h2>Restaurants</h2><span class="muted small">your diet and allergens already applied</span></div>
+        <div id="browse-list" class="browse"></div>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<div id="toast" class="toast hidden"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

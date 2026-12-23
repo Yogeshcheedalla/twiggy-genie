@@ -1,0 +1,460 @@
+/* Twiggy Genie UI. No framework, no build step: fetch, DOM, one SSE reader. */
+
+const $ = (sel) => document.querySelector(sel);
+const el = (tag, cls, text) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+};
+
+let profile = null;
+let polling = null;
+
+/* --------------------------------------------------------------- helpers -- */
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    ...options,
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok && data?.error) throw Object.assign(new Error(data.error.message), { code: data.error.code, data });
+  return data;
+}
+
+function toast(message, ms = 4200) {
+  const node = $('#toast');
+  node.textContent = message;
+  node.classList.remove('hidden');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => node.classList.add('hidden'), ms);
+}
+
+const rupees = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
+
+/* ------------------------------------------------------------------ auth -- */
+
+function showAuth() {
+  $('#boot').classList.add('hidden');
+  $('#app').classList.add('hidden');
+  $('#auth').classList.remove('hidden');
+}
+
+async function showApp() {
+  $('#boot').classList.add('hidden');
+  $('#auth').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  await refreshProfile();
+  await refreshCart();
+  await refreshOrder();
+  if (!$('#thread').children.length) {
+    greet();
+  }
+  startPolling();
+}
+
+function greet() {
+  const hour = new Date().getHours();
+  const when = hour < 11 ? 'breakfast' : hour < 16 ? 'lunch' : hour < 19 ? 'an evening snack' : 'dinner';
+  addMessage('assistant', `Hi ${profile.name ? profile.name.split(' ')[0] : 'there'}. It's ${when} in ${profile.city}. Tell me what you feel like — I'll keep it ${profile.diet}${profile.allergens.length ? ` and clear of ${profile.allergens.join(', ')}` : ''}.`);
+}
+
+async function refreshProfile() {
+  const data = await api('/api/me');
+  profile = data.profile;
+  const chips = $('#profile-chips');
+  chips.innerHTML = '';
+  chips.append(el('span', 'chip', profile.city));
+  chips.append(el('span', 'chip', profile.diet === 'nonveg' ? 'non-veg' : profile.diet));
+  if (profile.allergens.length) chips.append(el('span', 'chip warn', `no ${profile.allergens.map((a) => a.replace('_', ' ')).join(', ')}`));
+  if (profile.budget) chips.append(el('span', 'chip', `budget ${rupees(profile.budget)}`));
+  renderSuggestions();
+}
+
+function renderSuggestions() {
+  const hour = new Date().getHours();
+  const ideas = hour < 11
+    ? ['Something light for breakfast under 200', 'A dosa that arrives in 30 minutes', 'Jain breakfast options']
+    : hour < 16
+      ? ['Lunch under 300 that arrives in 30 minutes', 'A biryani for two', 'Something spicy, no peanuts']
+      : ['Dinner under 400', 'A dessert under 150', 'Chinese food, allergic to soy'];
+  const box = $('#suggestions');
+  box.innerHTML = '';
+  for (const idea of ideas) {
+    const button = el('button', null, idea);
+    button.type = 'button';
+    button.onclick = () => {
+      $('#chat-input').value = idea;
+      $('#chat-form').requestSubmit();
+    };
+    box.append(button);
+  }
+}
+
+/* ------------------------------------------------------------------ chat -- */
+
+function addMessage(role, text) {
+  const wrap = el('div', `msg ${role}`);
+  wrap.append(el('div', 'who', role === 'user' ? 'You' : 'G'));
+  const bubble = el('div', 'bubble');
+  bubble.textContent = text;
+  wrap.append(bubble);
+  $('#thread').append(wrap);
+  $('#thread').scrollTop = $('#thread').scrollHeight;
+  return bubble;
+}
+
+function addToolCard(event) {
+  const card = el('div', 'tool');
+  const result = event.type === 'tool_result' ? event.result : null;
+  const ok = result ? result.ok !== false : true;
+  card.append(el('span', ok ? 'ok' : 'bad', ok ? '✓' : '×'));
+  card.append(el('span', 'name', event.name));
+  const detail = el('span', null, event.type === 'tool_call' ? 'called' : ok ? 'ok' : (result?.error?.code ?? 'refused'));
+  card.append(detail);
+  const details = el('details');
+  details.append(el('summary', null, 'json'));
+  details.append(el('pre', null, JSON.stringify(event.type === 'tool_call' ? event.args : result, null, 2).slice(0, 4000)));
+  card.append(details);
+  let trace = $('#thread').querySelector('.trace:last-child');
+  const lastMsg = $('#thread').lastElementChild;
+  if (!lastMsg || !lastMsg.classList.contains('assistant-pending')) {
+    const holder = el('div', 'msg assistant');
+    holder.classList.add('assistant-pending');
+    holder.append(el('div', 'who', 'G'));
+    const inner = el('div');
+    inner.append(el('div', 'trace'));
+    holder.append(inner);
+    $('#thread').append(holder);
+    trace = inner.querySelector('.trace');
+  } else {
+    trace = lastMsg.querySelector('.trace');
+  }
+  trace.append(card);
+  $('#thread').scrollTop = $('#thread').scrollHeight;
+}
+
+function finishPending() {
+  const pending = $('#thread').querySelector('.assistant-pending');
+  if (pending) pending.classList.remove('assistant-pending');
+}
+
+/** Read the SSE body of POST /api/chat and render as it arrives. */
+async function sendMessage(text) {
+  addMessage('user', text);
+  const input = $('#chat-input');
+  input.value = '';
+  $('#send').disabled = true;
+
+  const res = await fetch('/api/chat', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) {
+    addMessage('assistant', 'That did not go through. Try again.');
+    $('#send').disabled = false;
+    return;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split('\n\n');
+    buffer = chunks.pop() ?? '';
+    for (const chunk of chunks) {
+      const line = chunk.trim();
+      if (!line.startsWith('data:')) continue;
+      let event;
+      try { event = JSON.parse(line.slice(5).trim()); } catch { continue; }
+      if (event.type === 'tool_call' || event.type === 'tool_result') addToolCard(event);
+      else if (event.type === 'final') {
+        finishPending();
+        addMessage('assistant', event.reply || '(no reply)');
+      } else if (event.type === 'error') {
+        finishPending();
+        addMessage('assistant', `Something broke: ${event.message}`);
+      } else if (event.type === 'cart') {
+        renderCart(event.cart);
+      }
+    }
+  }
+  finishPending();
+  $('#send').disabled = false;
+  input.focus();
+}
+
+/* ------------------------------------------------------------------ cart -- */
+
+function renderCart(cart) {
+  const body = $('#cart-body');
+  const totals = $('#cart-totals');
+  body.innerHTML = '';
+  totals.innerHTML = '';
+  $('#btn-place').disabled = !(cart?.items?.length);
+
+  if (!cart || !cart.items?.length) {
+    body.className = 'muted';
+    body.textContent = 'Nothing yet. Ask Genie for something.';
+    return;
+  }
+  body.className = '';
+  for (const item of cart.items) {
+    const line = el('div', 'line');
+    const left = el('div');
+    left.append(el('span', 'qty', `${item.qty} × `), document.createTextNode(item.name));
+    if (item.blocked) left.append(el('div', 'blocked', item.blocked_rules.map((r) => r.message).join('; ')));
+    line.append(left);
+    const right = el('div');
+    right.append(el('span', null, rupees(item.line_total)));
+    const rm = el('button', 'rm', '×');
+    rm.title = 'Remove';
+    rm.onclick = async () => {
+      await api(`/api/cart/items/${item.dish_id}`, { method: 'DELETE' });
+      refreshCart();
+    };
+    right.append(rm);
+    line.append(right);
+    body.append(line);
+  }
+  const t = cart.totals;
+  totals.append(row('Subtotal', rupees(t.subtotal)));
+  totals.append(row('Delivery', rupees(t.delivery_fee)));
+  totals.append(row('Taxes', rupees(t.taxes)));
+  const grand = el('div', 'grand');
+  grand.append(el('span', null, 'Total'), el('span', null, rupees(t.total)));
+  totals.append(grand);
+  if (t.total > 2000) {
+    const warn = el('p', 'fine');
+    warn.textContent = 'Above ₹2,000: you will be asked to confirm the total again.';
+    totals.append(warn);
+  }
+}
+
+function row(label, value) {
+  const line = el('div', 'row2');
+  line.append(el('span', null, label), el('span', null, value));
+  return line;
+}
+
+async function refreshCart() {
+  const data = await api('/api/cart');
+  renderCart(data);
+}
+
+/** The human path through the same capability: preview, then place with the id. */
+async function placeOrder() {
+  const button = $('#btn-place');
+  button.disabled = true;
+  button.textContent = 'Getting a confirmation…';
+  try {
+    const preview = await api('/api/orders/preview', { method: 'POST', body: {} });
+    if (!preview.ok) throw Object.assign(new Error(preview.error.message), { code: preview.error.code });
+    if (preview.requires_explicit_ack) {
+      const ok = confirm(`${preview.items.map((i) => `${i.qty} × ${i.name}`).join('\n')}\n\nTotal ${rupees(preview.totals.total)} — that is over ₹2,000. Place it?`);
+      if (!ok) {
+        toast('Nothing placed. The confirmation id expires in 5 minutes.');
+        return;
+      }
+    }
+    button.textContent = 'Placing…';
+    const placed = await api('/api/orders', {
+      method: 'POST',
+      body: { confirmation_id: preview.confirmation_id, acknowledge_high_value: Boolean(preview.requires_explicit_ack) },
+    });
+    if (!placed.ok) throw Object.assign(new Error(placed.error.message), { code: placed.error.code });
+    toast(`Ordered ${placed.order.code} — arriving in about ${placed.order.eta_minutes} minutes.`);
+    await refreshCart();
+    await refreshOrder();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    button.textContent = 'Preview & place order';
+    button.disabled = false;
+    refreshCart();
+  }
+}
+
+/* ----------------------------------------------------------------- order -- */
+
+async function refreshOrder() {
+  const data = await api('/api/orders');
+  const order = data.orders?.[0];
+  const card = $('#order-card');
+  if (!order) {
+    card.classList.add('hidden');
+    return;
+  }
+  card.classList.remove('hidden');
+  $('#order-code').textContent = order.code;
+  const list = $('#order-timeline');
+  list.innerHTML = '';
+  const stages = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
+  const current = order.status === 'CANCELLED' ? 'CANCELLED' : order.status;
+  for (const stage of stages) {
+    const li = el('li');
+    const done = stages.indexOf(stage) <= stages.indexOf(current);
+    if (done) li.classList.add('done');
+    if (stage === current) li.classList.add('now');
+    li.append(el('span', 'bead'));
+    li.append(el('span', null, stage.replaceAll('_', ' ').toLowerCase()));
+    list.append(li);
+  }
+  $('#order-eta').textContent = current === 'CANCELLED'
+    ? 'Cancelled'
+    : current === 'DELIVERED'
+      ? 'Delivered'
+      : `about ${order.minutes_to_delivery} min away`;
+  $('#btn-cancel').classList.toggle('hidden', ['OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'].includes(current));
+}
+
+function startPolling() {
+  if (polling) clearInterval(polling);
+  polling = setInterval(() => {
+    if (!$('#order-card').classList.contains('hidden')) refreshOrder().catch(() => {});
+  }, 15000);
+}
+
+/* --------------------------------------------------------------- browse --- */
+
+async function browse() {
+  const card = $('#browse-card');
+  card.classList.toggle('hidden');
+  if (card.classList.contains('hidden')) return;
+  const list = $('#browse-list');
+  list.innerHTML = '<span class="muted small">loading…</span>';
+  const data = await api('/api/restaurants');
+  list.innerHTML = '';
+  for (const r of data.restaurants ?? []) {
+    const item = el('div', 'rest');
+    item.append(el('b', null, r.name));
+    const meta = el('div', 'meta');
+    meta.append(el('span', null, r.cuisine));
+    meta.append(el('span', null, `★ ${r.rating}`));
+    meta.append(el('span', null, `${r.eta_minutes} min`));
+    meta.append(el('span', null, `from ${rupees(r.cheapest_matching_dish)}`));
+    item.append(meta);
+    item.onclick = () => {
+      $('#chat-input').value = `Order from ${r.name}, whatever they recommend`;
+      $('#chat-form').requestSubmit();
+    };
+    list.append(item);
+  }
+  if (!(data.restaurants ?? []).length) list.textContent = 'Nothing fits your filters in this city.';
+}
+
+/* ------------------------------------------------------------------ boot -- */
+
+function bind() {
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.onclick = () => {
+      document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === tab));
+      $('#login-form').classList.toggle('hidden', tab.dataset.tab !== 'login');
+      $('#signup-form').classList.toggle('hidden', tab.dataset.tab !== 'signup');
+    };
+  });
+
+  $('#login-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.target);
+    try {
+      await api('/api/auth/login', { method: 'POST', body: { email: form.get('email'), password: form.get('password') } });
+      await showApp();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+
+  $('#signup-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.target);
+    try {
+      await api('/api/auth/signup', {
+        method: 'POST',
+        body: {
+          name: form.get('name'),
+          email: form.get('email'),
+          password: form.get('password'),
+          city: form.get('city'),
+          diet: form.get('diet'),
+          address_line: form.get('address_line') || `Home, ${form.get('city')}`,
+        },
+      });
+      await showApp();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+
+  document.querySelectorAll('[data-demo]').forEach((button) => {
+    button.onclick = async () => {
+      try {
+        await api('/api/auth/login', { method: 'POST', body: { email: button.dataset.demo, password: 'twiggy123' } });
+        await showApp();
+      } catch (err) {
+        toast(err.message);
+      }
+    };
+  });
+
+  $('#chat-form').onsubmit = (event) => {
+    event.preventDefault();
+    const text = $('#chat-input').value.trim();
+    if (text) sendMessage(text);
+  };
+
+  $('#btn-place').onclick = placeOrder;
+  $('#btn-clear').onclick = async () => {
+    await api('/api/cart', { method: 'DELETE' });
+    refreshCart();
+  };
+  $('#btn-restaurants').onclick = browse;
+  $('#btn-profile').onclick = async () => {
+    const diet = prompt('Diet: veg, jain, eggetarian or nonveg', profile.diet);
+    if (!diet) return;
+    const allergens = prompt('Allergens, comma separated (peanut, dairy, gluten, soy, egg, shellfish, tree_nut)', profile.allergens.join(', '));
+    try {
+      await api('/api/me', { method: 'PATCH', body: { diet, allergens: (allergens ?? '').split(',').map((a) => a.trim()).filter(Boolean) } });
+      await refreshProfile();
+      toast('Profile updated. The new rules apply to the very next search.');
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+  $('#btn-logout').onclick = async () => {
+    await api('/api/auth/logout', { method: 'POST' });
+    location.reload();
+  };
+  $('#btn-cancel').onclick = async () => {
+    const data = await api('/api/orders');
+    const order = data.orders?.[0];
+    if (!order) return;
+    try {
+      await api(`/api/orders/${order.id}/cancel`, { method: 'POST', body: { reason: 'cancelled in the UI' } });
+      await refreshOrder();
+      toast('Order cancelled.');
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+}
+
+async function boot() {
+  bind();
+  try {
+    await api('/api/me');
+    await showApp();
+  } catch {
+    showAuth();
+  }
+}
+
+boot();

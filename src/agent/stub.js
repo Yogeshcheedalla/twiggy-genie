@@ -214,9 +214,11 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
   if (!menu.ok) return { reply: menu.error.message, calls };
 
   let candidates = menu.dishes.filter((d) => !d.blocked);
+  let namedMissing = null;
   if (intent.dishWord) {
     const named = candidates.filter((d) => d.name.toLowerCase().includes(intent.dishWord));
     if (named.length) candidates = named;
+    else namedMissing = intent.dishWord; // asked for a specific dish, it is not available here
   }
   if (intent.spicy) {
     const spicy = candidates.filter((d) => d.spice_level >= 3);
@@ -244,6 +246,17 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
   }
 
   const dish = candidates.sort((a, b) => b.rating - a.rating || a.price - b.price)[0];
+
+  // The user named a dish and it is not on this menu. Never substitute silently:
+  // say what happened and offer the alternative, so the choice stays theirs.
+  if (namedMissing) {
+    return {
+      reply: `I could not find ${namedMissing} at ${restaurant.name}. The closest safe thing on that menu is ${dish.name} at ${rupees(dish.price)}, about ${dish.eta_minutes} minutes. Shall I add that instead, or search somewhere else?`,
+      calls,
+      asked: true,
+    };
+  }
+
   const added = await run('add_to_cart', { dish_id: dish.id, qty: intent.qty });
   if (!added.ok) return { reply: added.error.message, calls };
 

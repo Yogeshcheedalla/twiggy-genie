@@ -129,6 +129,25 @@ ARCHITECTURE.md.
 
 ---
 
+## Deploying
+
+Two supported shapes, both verified to run the same code:
+
+**Vercel + Postgres (the live link).** Vercel has no disk, so the storage port switches
+to Postgres. Set `DATABASE_URL` to a Neon or Supabase connection string, set `APP_SECRET`,
+and deploy; `vercel.json` routes everything - including `/mcp` - to one Node function.
+`api/index.js` runs the migration on cold start, so the first request creates the schema.
+Seed once from your machine against the same database: `DATABASE_URL=... npm run setup`.
+
+**Any container host.** `Dockerfile` builds the app with the built-in SQLite database on a
+volume at `/data`, seeds it on build and serves it on port 3000. No external database.
+
+Either way, the things that must be set in production: `APP_SECRET` (it signs confirmation
+capabilities), `PUBLIC_BASE_URL` (so the UI and the token endpoint print a correct `/mcp`
+URL), and `LLM_PROVIDER` with its key if you want a real model instead of the stub.
+
+---
+
 ## Feature status
 
 Mandatory items:

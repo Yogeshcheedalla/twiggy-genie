@@ -1,0 +1,6 @@
+node_modules
+.git
+data/*.db
+data/*.db-wal
+data/*.db-shm
+eval-report.json

@@ -135,7 +135,8 @@ Two supported shapes, both verified to run the same code:
 
 **Vercel + Postgres (the live link).** Vercel has no disk, so the storage port switches
 to Postgres. Set `DATABASE_URL` to a Neon or Supabase connection string, set `APP_SECRET`,
-and deploy; `vercel.json` routes everything - including `/mcp` - to one Node function.
+and deploy. `vercel.json` sends `/api/*` and `/mcp` to one Node function and lets Vercel
+serve `public/` directly, so the UI is static and only the API is serverless.
 `api/index.js` runs the migration on cold start, so the first request creates the schema.
 Seed once from your machine against the same database: `DATABASE_URL=... npm run setup`.
 

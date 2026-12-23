@@ -26,38 +26,39 @@ await query('DELETE FROM dishes');
 await query('DELETE FROM restaurants');
 
 let injected = 0;
+const restaurantRows = [];
 for (const r of restaurants) {
   const scan = sanitizeDescription(r.description);
   if (scan.injected) injected += 1;
-  await query(
-    `INSERT INTO restaurants
-       (id, name, city, cuisine, description_raw, description_clean, description_flags, lat, lng, rating, open_hours, is_open, price_band)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      r.id,
-      r.name,
-      normaliseCity(r.city),
-      r.cuisine,
-      r.description,
-      scan.clean || r.description,
-      JSON.stringify(scan.findings.map((f) => ({ rule: f.rule, category: f.category }))),
-      r.lat,
-      r.lng,
-      r.rating,
-      r.open_hours,
-      r.is_open ? 1 : 0,
-      r.price_band,
-    ],
-  );
+  restaurantRows.push([
+    r.id, r.name, normaliseCity(r.city), r.cuisine, r.description,
+    scan.clean || r.description,
+    JSON.stringify(scan.findings.map((f) => ({ rule: f.rule, category: f.category }))),
+    r.lat, r.lng, r.rating, r.open_hours, r.is_open ? 1 : 0, r.price_band,
+  ]);
 }
 
-for (const d of dishes) {
-  await query(
-    `INSERT INTO dishes (id, restaurant_id, name, veg_type, jain_friendly, spice_level, allergens, price, prep_minutes, rating)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [d.id, d.restaurant_id, d.name, d.veg_type, d.jain_friendly ? 1 : 0, d.spice_level, JSON.stringify(d.allergens ?? []), d.price, d.prep_minutes, d.rating],
-  );
+/** Batched multi-row insert: 3,000 rows one statement each is a minute of latency on a hosted database. */
+async function insertMany(table, columns, rows, chunk = 200) {
+  for (let i = 0; i < rows.length; i += chunk) {
+    const slice = rows.slice(i, i + chunk);
+    const tuples = slice.map(() => `(${columns.map(() => '?').join(',')})`).join(',');
+    await query(`INSERT INTO ${table} (${columns.join(',')}) VALUES ${tuples}`, slice.flat());
+  }
 }
+
+await insertMany(
+  'restaurants',
+  ['id', 'name', 'city', 'cuisine', 'description_raw', 'description_clean', 'description_flags', 'lat', 'lng', 'rating', 'open_hours', 'is_open', 'price_band'],
+  restaurantRows,
+);
+
+await insertMany(
+  'dishes',
+  ['id', 'restaurant_id', 'name', 'veg_type', 'jain_friendly', 'spice_level', 'allergens', 'price', 'prep_minutes', 'rating'],
+  dishes.map((d) => [d.id, d.restaurant_id, d.name, d.veg_type, d.jain_friendly ? 1 : 0, d.spice_level, JSON.stringify(d.allergens ?? []), d.price, d.prep_minutes, d.rating]),
+  250,
+);
 
 console.log(`restaurants with quarantined descriptions: ${injected}`);
 

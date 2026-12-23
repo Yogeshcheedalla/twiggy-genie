@@ -1,0 +1,15 @@
+MCP session transcript
+Generated: 2026-12-23T20:46:25Z
+Endpoint: https://twiggy-genie-lilac-kappa.vercel.app/mcp
+Client: official @modelcontextprotocol/sdk client, StreamableHTTPClientTransport
+Auth: bearer token from POST /api/eval/token (fresh user, profile diet=veg, allergens=[peanut], city=Bengaluru, budget=500)
+
+eval token: ok
+tools: search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order
+search: 3 restaurants; Biryani Express 31
+menu: 25 dishes, 10 blocked by guardrails; picking Rasmalai (Large)
+cart: 1 items, total 159
+preview: cnf_1KAIAG07L5R2AEQ3R5Y total 159
+place: TW-AZMQ7 PLACED
+replay same confirmation: CONFIRMATION_USED
+track: PLACED eta 39 min

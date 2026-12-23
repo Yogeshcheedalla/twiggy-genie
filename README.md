@@ -108,6 +108,11 @@ Smoke test against a running server, using the official MCP client:
 node scripts/mcp-smoke.js            # BASE=https://your-host to point elsewhere
 ```
 
+A recorded run against the live endpoint - token, all eight tools, a full order, and a
+replayed confirmation being refused - is committed at
+[`docs/mcp-transcript.txt`](docs/mcp-transcript.txt). It is the output of that script, not
+a hand-written example.
+
 ---
 
 ## The eight tools

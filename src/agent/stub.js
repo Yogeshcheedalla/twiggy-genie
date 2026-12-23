@@ -93,6 +93,18 @@ export function parseIntent(text) {
 const rupees = (n) => `Rs ${n}`;
 
 /**
+ * Choose an alternative that respects the budget the user stated. If nothing fits,
+ * say so instead of quietly offering something they already ruled out.
+ */
+function pickAlternative(dishes, budget) {
+  const safe = dishes.filter((d) => !d.blocked).sort((a, b) => b.rating - a.rating);
+  if (!safe.length) return { dish: null, overBudget: false };
+  if (!budget) return { dish: safe[0], overBudget: false };
+  const inBudget = safe.find((d) => d.price <= budget);
+  return inBudget ? { dish: inBudget, overBudget: false } : { dish: safe[0], overBudget: true };
+}
+
+/**
  * Run the stub planner. Returns { reply, calls } where calls is the tool trace.
  * `emit` is called for every tool call so the UI and the eval see the same trace.
  */
@@ -189,10 +201,10 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
       const alt = wider.restaurants?.[0];
       if (alt) {
         const altMenu = await run('get_menu', { restaurant_id: alt.id });
-        const safe = (altMenu.dishes ?? []).filter((d) => !d.blocked).sort((a, b) => b.rating - a.rating)[0];
+        const { dish: safe, overBudget } = pickAlternative(altMenu.dishes ?? [], intent.budget);
         if (safe) {
           return {
-            reply: `Nothing ${intent.cuisine ?? 'matching'} in ${profile.city} is safe for you - ${reason}. I would rather not guess with an allergy. Closest safe alternative is ${safe.name} at ${alt.name}, ${rupees(safe.price)}, about ${safe.eta_minutes} minutes. Shall I add that instead?`,
+            reply: `Nothing ${intent.cuisine ?? 'matching'} in ${profile.city} is safe for you - ${reason}. I would rather not guess with an allergy. Closest safe alternative is ${safe.name} at ${alt.name}, ${rupees(safe.price)}, about ${safe.eta_minutes} minutes${overBudget ? ` - that is over the ${rupees(intent.budget)} you mentioned, so tell me if you want to stretch` : ''}. Shall I add that instead?`,
             calls,
             asked: true,
             refused: true,
@@ -250,8 +262,9 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
   // The user named a dish and it is not on this menu. Never substitute silently:
   // say what happened and offer the alternative, so the choice stays theirs.
   if (namedMissing) {
+    const over = intent.budget && dish.price > intent.budget;
     return {
-      reply: `I could not find ${namedMissing} at ${restaurant.name}. The closest safe thing on that menu is ${dish.name} at ${rupees(dish.price)}, about ${dish.eta_minutes} minutes. Shall I add that instead, or search somewhere else?`,
+      reply: `I could not find ${namedMissing} at ${restaurant.name}. The closest safe thing on that menu is ${dish.name} at ${rupees(dish.price)}, about ${dish.eta_minutes} minutes${over ? `, which is over the ${rupees(intent.budget)} you said` : ''}. Shall I add that instead, or search somewhere else?`,
       calls,
       asked: true,
     };

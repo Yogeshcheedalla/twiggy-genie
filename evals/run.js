@@ -18,6 +18,11 @@ import { checkDish } from '../src/domain/policy.js';
 import { getDish } from '../src/services/catalog.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
+// The grading queries below (getDish) read the catalogue, so this process needs
+// the same database the server under test is using. Without this it graded
+// against whatever SQLITE_PATH happened to be - an empty file on a clean
+// checkout, which failed on the first intent.
+process.env.SQLITE_PATH = process.env.SQLITE_PATH || path.join(ROOT, 'data/eval.db');
 const INTENTS = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/intents.json'), 'utf8'));
 const LIMIT = Number(process.env.EVAL_LIMIT || INTENTS.length);
 const PORT = Number(process.env.EVAL_PORT || 3100);

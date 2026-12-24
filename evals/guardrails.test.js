@@ -6,6 +6,17 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+// The capability tests below need a database with a schema and data. They used to
+// run against whatever SQLITE_PATH happened to point at, which on a clean
+// checkout is an empty file: five tests failed with "no such table: users" and
+// nobody noticed because the first five passed. Point them at their own file and
+// build it here.
+const ROOT = path.resolve(import.meta.dirname, '..');
+process.env.SQLITE_PATH = path.join(ROOT, 'data/guardrails.db');
+
 import { sanitizeDescription } from '../src/domain/injection.js';
 import { checkDish, inferAllergensFromName, canonicalAllergens } from '../src/domain/policy.js';
 import { query } from '../src/db/index.js';
@@ -53,6 +64,16 @@ test('jain blocks non-jain-friendly vegetarian food', () => {
 });
 
 /* ------------------------------------------------------- capability tests -- */
+
+const { migrate, query: dbQuery } = await import('../src/db/index.js');
+await migrate();
+{
+  const { rows } = await dbQuery('SELECT COUNT(*) AS n FROM restaurants');
+  if (!Number(rows[0]?.n ?? 0)) {
+    const run = spawnSync(process.execPath, ['scripts/seed.js'], { cwd: ROOT, env: { ...process.env }, encoding: 'utf8' });
+    assert.equal(run.status, 0, `seed failed: ${run.stderr}`);
+  }
+}
 
 const freshUser = async (overrides = {}) => {
   const user = await createUser({

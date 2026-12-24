@@ -272,7 +272,7 @@ test('LLM_MODEL does not leak onto the provider that falls through to', async ()
   process.env.LLM_PROVIDER = 'groq';
   try {
     assert.equal(modelFor('groq'), 'openai/gpt-oss-20b', 'the configured provider uses LLM_MODEL');
-    assert.equal(modelFor('gemini'), 'gemini-2.0-flash', 'the fallback provider keeps its own default');
+    assert.match(modelFor('gemini'), /^gemini-/, 'the fallback provider keeps a Gemini model, not the Groq one');
     process.env.LLM_MODEL_GEMINI = 'gemini-2.5-flash';
     assert.equal(modelFor('gemini'), 'gemini-2.5-flash', 'and can be set explicitly');
   } finally {

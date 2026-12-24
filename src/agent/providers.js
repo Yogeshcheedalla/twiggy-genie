@@ -8,7 +8,8 @@
  * SDK drift, and it is obvious in the walkthrough what actually goes over the wire.
  */
 const DEFAULTS = {
-  gemini: 'gemini-2.0-flash',
+  // gemini-2.0-flash was retired: the API answers 404 and points at 3.8-flash.
+  gemini: 'gemini-3.8-flash',
   // Small, fast and cheap, with tool calling: a chat turn here is a handful of
   // tool calls, and gpt-oss-20b answers at roughly 1000 tokens a second.
   groq: 'openai/gpt-oss-20b',

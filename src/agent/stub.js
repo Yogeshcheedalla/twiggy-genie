@@ -234,6 +234,21 @@ const SURPRISE_CUISINES = ['Biryani', 'Chinese', 'North Indian', 'Street Food', 
 const rupees = (n) => `Rs ${n}`;
 
 /**
+ * A tool refusal, in words a person would use.
+ *
+ * The cart's own validation text - "qty must be a whole number between 1 and 20" -
+ * is for the caller, not for the user. The live app answered "what does Sweet
+ * Corner 85 have" with exactly that sentence.
+ */
+function plainToolError(error) {
+  const message = String(error?.message ?? '');
+  if (/qty/i.test(message)) return 'That quantity is not one I can order. Tell me a number between 1 and 20 and I will add it.';
+  if (/dish/i.test(message)) return 'I could not find that dish on the menu. Want me to show what that kitchen has?';
+  if (/restaurant/i.test(message)) return 'I could not match that restaurant. Want me to search for one instead?';
+  return 'I could not put that in the cart. Want me to pick something else?';
+}
+
+/**
  * Turn what the message means into a search plan: a cuisine, a price floor, an
  * ETA ceiling, and the words to introduce the result with. Explicit statements
  * in the message always win over what an occasion or a meal word implies.
@@ -405,7 +420,7 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
     }
     const line = cart.items[0];
     const updated = await run('update_qty', { dish_id: line.dish_id, qty: 2 });
-    if (!updated.ok) return { reply: updated.error.message, calls };
+    if (!updated.ok) return { reply: plainToolError(updated.error), calls };
     const preview = await run('preview_order', { stated_budget: ctx.budget ?? undefined });
     if (!preview.ok) return { reply: preview.error.message, calls };
     return { reply: `Two ${line.name} now, ${rupees(preview.totals.total)} total. Shall I place it?`, calls, preview };
@@ -708,7 +723,7 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
   }
 
   const added = await run('add_to_cart', { dish_id: dish.id, qty: ctx.qty });
-  if (!added.ok) return { reply: added.error.message, calls };
+  if (!added.ok) return { reply: plainToolError(added.error), calls };
 
   const preview = await run('preview_order', { stated_budget: ctx.budget ?? undefined });
   if (!preview.ok) {

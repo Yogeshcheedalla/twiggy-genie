@@ -162,12 +162,17 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
   const hasSignal = Boolean(intent.cuisine || intent.dishWord || intent.restaurantName);
   const hasConstraint = Boolean(intent.budget || intent.maxEta || intent.spicy || intent.light);
   if (!hasSignal && hasConstraint) {
-    const browse = await run('search_restaurants', {
+    let browse = await run('search_restaurants', {
       max_eta_minutes: intent.maxEta ?? undefined,
       diet: intent.diet ?? undefined,
       exclude_allergens: intent.allergens,
       limit: 3,
     });
+    // A tight ETA can empty the list at breakfast time, when few kitchens are open.
+    // Drop the ETA before dropping back to a question.
+    if (!(browse.restaurants ?? []).length && intent.maxEta) {
+      browse = await run('search_restaurants', { diet: intent.diet ?? undefined, exclude_allergens: intent.allergens, limit: 3 });
+    }
     const all = browse.restaurants ?? [];
     const inBudget = all.filter((r) => !intent.budget || r.cheapest_matching_dish <= intent.budget);
     const options = inBudget.length ? inBudget : all.slice(0, 3);

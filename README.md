@@ -108,10 +108,14 @@ Smoke test against a running server, using the official MCP client:
 node scripts/mcp-smoke.js            # BASE=https://your-host to point elsewhere
 ```
 
-A recorded run against the live endpoint - token, all eight tools, a full order, and a
-replayed confirmation being refused - is committed at
-[`docs/mcp-transcript.txt`](docs/mcp-transcript.txt). It is the output of that script, not
-a hand-written example.
+Two recorded runs against the live endpoint, both committed as output rather than
+described:
+
+- [`docs/mcp-inspector.txt`](docs/mcp-inspector.txt) - the official **MCP Inspector** CLI
+  pointed at the deployed server: the eight tool names, its own schema check (0 errors, 24
+  warnings), a `search_restaurants` call, and an `add_to_cart` refused by the diet rule.
+- [`docs/mcp-transcript.txt`](docs/mcp-transcript.txt) - a full ordering session through
+  the MCP SDK client: preview, place, and the same confirmation id refused on replay.
 
 ---
 

@@ -1,0 +1,24 @@
+MCP Inspector session against the deployed endpoint
+Generated: 2026-12-24T03:33:28Z
+Endpoint:  https://twiggy-genie-lilac-kappa.vercel.app/mcp
+Client:    @modelcontextprotocol/inspector --cli (the Inspector's own client, not our script)
+Auth:      bearer token from POST /api/eval/token {diet:veg, allergens:[peanut], city:Bengaluru, budget:500}
+
+--- tools/list: names ---
+  search_restaurants
+  get_menu
+  add_to_cart
+  view_cart
+  preview_order
+  place_order
+  track_order
+  cancel_order
+
+--- tools/list: schema check (Inspector's own line) ---
+  Schema portability: 0 errors, 24 warnings across 8 tools. Re-run with --strict for details.
+
+--- tools/call search_restaurants {cuisine: Desserts, limit: 2} ---
+{"ok":true,"restaurants":[],"count":0,"applied_filters":{"city":"Bengaluru","cuisine":"Desserts","text":null,"max_price":null,"min_rating":null,"max_eta_minutes":null,"diet":"veg","exclude_allergens":["peanut"],"open_only":true},"note":"Restaurants exist in that city but none had a dish that fits the diet, allergen and price filters."}
+
+--- tools/call add_to_cart {dish_id: D0002}  (Chettinad Chicken, non-veg, profile is veg) ---
+{"ok":false,"error":{"code":"GUARDRAIL_BLOCKED","message":"Chettinad Chicken is nonveg, which breaks a veg diet","violations":[{"rule":"DIET_VEG","severity":"blocked","message":"Chettinad Chicken is nonveg, which breaks a veg diet","dish_id":"D0002"}]}}

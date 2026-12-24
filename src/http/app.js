@@ -15,7 +15,7 @@ import { countViolations } from '../services/audit.js';
 import { createMcpServer } from '../mcp/server.js';
 import { runAgent } from '../agent/loop.js';
 import { statedDiet } from '../agent/stub.js';
-import { providerName, modelName } from '../agent/providers.js';
+import { providerName, modelName, providerStatus } from '../agent/providers.js';
 
 const SESSION_COOKIE = 'tg_sid';
 const isProd = process.env.NODE_ENV === 'production';
@@ -57,7 +57,10 @@ export function createApp() {
 
   app.get('/healthz', async (_req, res) => {
     const row = await one('SELECT COUNT(*) AS n FROM restaurants');
-    res.json({ ok: true, restaurants: Number(row?.n ?? 0), provider: providerName(), model: modelName(), time: nowIso() });
+    // The provider block is the deployment's own answer to "which brain is
+    // answering, and did it fall back?" - it is what makes a misconfigured key
+    // visible from outside instead of as a 500 in the chat.
+    res.json({ ok: true, restaurants: Number(row?.n ?? 0), provider: providerName(), model: modelName(), provider_status: providerStatus(), time: nowIso() });
   });
 
   /* ------------------------------------------------------------- accounts --- */
@@ -151,6 +154,7 @@ export function createApp() {
       cuisine: req.query.cuisine,
       query: req.query.q,
       max_price: req.query.max_price ? Number(req.query.max_price) : undefined,
+      min_price: req.query.min_price ? Number(req.query.min_price) : undefined,
       min_rating: req.query.min_rating ? Number(req.query.min_rating) : undefined,
       max_eta_minutes: req.query.max_eta ? Number(req.query.max_eta) : undefined,
       limit: req.query.limit ? Number(req.query.limit) : 12,
@@ -256,7 +260,21 @@ export function createApp() {
         send({ type: 'profile', profile });
       }
       const result = await runAgent({ userId: req.user.user_id, profile, text, history, emit });
-      send({ type: 'final', reply: result.reply, meta: { provider: result.provider, model: result.model, latency_ms: result.latency_ms, cost_usd: result.cost_usd, calls: result.calls?.length ?? 0 } });
+      send({
+        type: 'final',
+        reply: result.reply,
+        meta: {
+          provider: result.provider,
+          model: result.model,
+          latency_ms: result.latency_ms,
+          cost_usd: result.cost_usd,
+          calls: result.calls?.length ?? 0,
+          // Present only when a model provider was configured but the answer came
+          // from the stub: the failure is visible instead of silent.
+          requested_provider: result.requested_provider ?? null,
+          fallback_reason: result.fallback_reason ?? null,
+        },
+      });
       send({ type: 'cart', cart: await getCartView(req.user.user_id, req.profile) });
     } catch (err) {
       send({ type: 'error', message: err.message });

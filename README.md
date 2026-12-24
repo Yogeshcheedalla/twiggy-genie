@@ -55,7 +55,9 @@ runs a deterministic planner over the same tools.
 | `APP_SECRET` | Signs confirmation capabilities and session cookies. Change it in production. |
 | `DATABASE_URL` | Postgres URL. Empty means "use the local SQLite file". |
 | `LLM_PROVIDER` | `stub` (default), `gemini`, `groq`, `openrouter`. |
-| `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY` | Only for the matching provider. |
+| `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY` | Only for the matching provider. Without it the app quietly uses the stub planner instead of failing. |
+| `LLM_MODEL` | Optional. Defaults to `openai/gpt-oss-20b` on Groq, `gemini-2.0-flash` on Gemini. |
+| `LLM_BASE_URL` | Optional. Points the OpenAI-compatible providers at a proxy or a stand-in. |
 
 ### Test logins
 
@@ -159,6 +161,26 @@ Either way, the things that must be set in production: `APP_SECRET` (it signs co
 capabilities), `PUBLIC_BASE_URL` (so the UI and the token endpoint print a correct `/mcp`
 URL), and `LLM_PROVIDER` with its key if you want a real model instead of the stub.
 
+To run the deployed app on a real model rather than the stub planner, set two variables on
+the Vercel project (Settings -> Environment Variables, Production) and redeploy:
+
+| Variable | Value |
+| --- | --- |
+| `LLM_PROVIDER` | `groq` |
+| `GROQ_API_KEY` | a key from console.groq.com |
+| `LLM_MODEL` | optional; defaults to `openai/gpt-oss-20b` (fast, cheap, tool calling) |
+
+`/healthz` answers which brain is actually in use:
+
+```json
+{ "provider": "groq", "model": "openai/gpt-oss-20b",
+  "provider_status": { "configured": "groq", "active": "groq" } }
+```
+
+If `LLM_PROVIDER` names a provider whose key is missing, or the provider errors or times
+out, `active` is `stub` and `provider_status.reason` says why; the chat still answers
+instead of returning a 500.
+
 ---
 
 ## Feature status
@@ -203,7 +225,7 @@ Latest run, stub provider, 40 intents, local SQLite:
 
 | Intents | Passed | Success | Constraint violations | Avg tool calls | p50 | p95 | Cost |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 40 | 40 | 100% | 0 | 3.27 | 10ms | 34ms | $0 |
+| 40 | 40 | 100% | 0 | 3.52 | 7ms | 27ms | $0 |
 
 The harness seeds `data/eval.db` itself. It did not use to, and an empty database grades
 as a pass - no restaurants, no orders, so "no allergen in the cart" holds trivially. A run

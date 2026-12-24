@@ -9,12 +9,50 @@
  */
 const DEFAULTS = {
   gemini: 'gemini-2.0-flash',
-  groq: 'llama-3.3-70b-versatile',
+  // Small, fast and cheap, with tool calling: a chat turn here is a handful of
+  // tool calls, and gpt-oss-20b answers at roughly 1000 tokens a second.
+  groq: 'openai/gpt-oss-20b',
   openrouter: 'meta-llama/llama-3.3-70b-instruct',
 };
 
-export function providerName() {
+/** The environment variable each provider reads its key from. */
+const KEY_VARS = {
+  gemini: 'GEMINI_API_KEY',
+  groq: 'GROQ_API_KEY',
+  openrouter: 'OPENROUTER_API_KEY',
+};
+
+/** What LLM_PROVIDER asks for, whether or not it is usable. */
+export function configuredProvider() {
   return (process.env.LLM_PROVIDER || 'stub').toLowerCase();
+}
+
+/**
+ * The provider that will actually answer.
+ *
+ * A deployment that asks for a model provider but has no key for it used to
+ * crash the chat route. Falling back to the stub planner keeps the app working
+ * and makes the misconfiguration visible in /healthz instead of in a 500.
+ */
+export function providerName() {
+  const requested = configuredProvider();
+  if (requested === 'stub') return 'stub';
+  const keyVar = KEY_VARS[requested];
+  if (!keyVar) return 'stub';
+  return process.env[keyVar] ? requested : 'stub';
+}
+
+/** What /healthz reports, so the deployed configuration is checkable from outside. */
+export function providerStatus() {
+  const configured = configuredProvider();
+  const active = providerName();
+  const status = { configured, active, model: modelName() };
+  if (active === 'stub' && configured !== 'stub') {
+    status.reason = KEY_VARS[configured]
+      ? `${KEY_VARS[configured]} is not set, so the stub planner answered`
+      : `unknown LLM_PROVIDER "${configured}", so the stub planner answered`;
+  }
+  return status;
 }
 
 export function modelName() {
@@ -60,6 +98,7 @@ async function callGemini({ messages, tools, temperature }) {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(Number(process.env.LLM_TIMEOUT_MS || 20000)),
   });
   if (!res.ok) throw new Error(`gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const json = await res.json();
@@ -94,6 +133,7 @@ async function callOpenAiCompatible({ messages, tools, temperature }, { baseUrl,
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(Number(process.env.LLM_TIMEOUT_MS || 20000)),
   });
   if (!res.ok) throw new Error(`${baseUrl} ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const json = await res.json();
@@ -120,10 +160,19 @@ function safeJson(value) {
   }
 }
 
+/** Base URL for the OpenAI-compatible providers. Overridable so a proxy or a
+ * local stand-in can be pointed at without editing code (and so the model path
+ * can be tested without a real key). */
+function baseUrlFor(provider) {
+  if (process.env.LLM_BASE_URL) return process.env.LLM_BASE_URL;
+  if (provider === 'groq') return 'https://api.groq.com/openai/v1';
+  return 'https://openrouter.ai/api/v1';
+}
+
 export async function callModel(payload) {
   const provider = providerName();
   if (provider === 'gemini') return callGemini(payload);
-  if (provider === 'groq') return callOpenAiCompatible(payload, { baseUrl: 'https://api.groq.com/openai/v1', key: process.env.GROQ_API_KEY, model: modelName() });
-  if (provider === 'openrouter') return callOpenAiCompatible(payload, { baseUrl: 'https://openrouter.ai/api/v1', key: process.env.OPENROUTER_API_KEY, model: modelName() });
+  if (provider === 'groq') return callOpenAiCompatible(payload, { baseUrl: baseUrlFor('groq'), key: process.env.GROQ_API_KEY, model: modelName() });
+  if (provider === 'openrouter') return callOpenAiCompatible(payload, { baseUrl: baseUrlFor('openrouter'), key: process.env.OPENROUTER_API_KEY, model: modelName() });
   throw new Error(`Unknown LLM_PROVIDER "${provider}". Use stub, gemini, groq or openrouter.`);
 }

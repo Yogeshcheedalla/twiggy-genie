@@ -1,0 +1,150 @@
+/**
+ * The model path, tested without a key.
+ *
+ * The deployment ran LLM_PROVIDER=stub for two rounds, and free text failed,
+ * because nothing had ever exercised the branch that calls a real model. This
+ * stands a fake OpenAI-compatible endpoint in front of the app, so the request
+ * shape, the tool-calling loop and the fallback are all covered by `npm test`.
+ *
+ * The live key is verified separately, on the deployment, by reading /healthz.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+process.env.SQLITE_PATH = path.join(ROOT, 'data/model-path.db');
+
+/** A stand-in for api.groq.com: one tool call, then a final sentence. */
+function fakeProvider() {
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      const parsed = JSON.parse(body || '{}');
+      seen.push({ url: req.url, auth: req.headers.authorization, body: parsed });
+      const alreadyCalledTool = parsed.messages?.some((m) => m.role === 'tool');
+      const reply = alreadyCalledTool
+        ? { choices: [{ message: { role: 'assistant', content: 'Ordered from the model path.' } }] }
+        : {
+            choices: [{
+              message: {
+                role: 'assistant',
+                content: '',
+                tool_calls: [{
+                  id: 'call_1',
+                  type: 'function',
+                  function: { name: 'search_restaurants', arguments: JSON.stringify({ diet: 'veg', limit: 2 }) },
+                }],
+              },
+            }],
+          };
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(reply));
+    });
+  });
+  return { server, seen };
+}
+
+const { server: fake, seen } = fakeProvider();
+await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+const fakeUrl = `http://127.0.0.1:${fake.address().port}/openai/v1`;
+
+process.env.LLM_PROVIDER = 'groq';
+process.env.GROQ_API_KEY = 'test-key-not-a-real-one';
+process.env.LLM_BASE_URL = fakeUrl;
+process.env.LLM_MODEL = 'test-model';
+
+const { createApp } = await import('../src/http/app.js');
+const { migrate, query } = await import('../src/db/index.js');
+const { createUser, issueToken } = await import('../src/services/accounts.js');
+const { providerStatus } = await import('../src/agent/providers.js');
+
+await migrate();
+{
+  const { rows } = await query('SELECT COUNT(*) AS n FROM restaurants');
+  if (!Number(rows[0]?.n ?? 0)) {
+    const run = spawnSync(process.execPath, ['scripts/seed.js'], { cwd: ROOT, env: { ...process.env }, encoding: 'utf8' });
+    assert.equal(run.status, 0, `seed failed: ${run.stderr}`);
+  }
+}
+
+const app = createApp().listen(0);
+const base = `http://127.0.0.1:${app.address().port}`;
+test.after(() => { app.close(); fake.close(); });
+
+async function user() {
+  const u = await createUser({
+    email: `model-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@twiggy.test`,
+    diet: 'veg',
+    allergens: [],
+    city: 'Bengaluru',
+    address_line: '4 Test Lane, Bengaluru',
+  });
+  const token = await issueToken(u.id, { kind: 'session', ttlDays: 1 });
+  return token.token;
+}
+
+async function chat(token, text) {
+  const res = await fetch(`${base}/api/chat`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ text, history: [] }),
+  });
+  const raw = await res.text();
+  const events = raw.split('\n\n').map((c) => c.replace(/^data: /, '').trim()).filter(Boolean)
+    .map((c) => { try { return JSON.parse(c); } catch { return null; } }).filter(Boolean);
+  return events.find((e) => e.type === 'final') ?? {};
+}
+
+test('a configured provider is the one that answers, and its tool calls run', async () => {
+  const token = await user();
+  const final = await chat(token, 'romantic date');
+  assert.equal(final.meta?.provider, 'groq', `expected the model path, got ${JSON.stringify(final.meta)}`);
+  assert.equal(final.meta?.model, 'test-model');
+  assert.equal(final.reply, 'Ordered from the model path.');
+  assert.ok(final.meta?.calls >= 1, 'the tool call should have gone through the toolset');
+  assert.equal(seen[0]?.auth, 'Bearer test-key-not-a-real-one');
+  assert.ok(seen[0]?.body?.tools?.length, 'the tool schemas are sent to the model');
+  assert.match(String(seen[0]?.url), /\/chat\/completions$/);
+});
+
+test('/healthz reports the provider that will actually answer', () => {
+  const status = providerStatus();
+  assert.equal(status.configured, 'groq');
+  assert.equal(status.active, 'groq');
+  assert.equal(status.model, 'test-model');
+});
+
+test('a provider with no key falls back to the stub instead of failing', async () => {
+  const saved = process.env.GROQ_API_KEY;
+  delete process.env.GROQ_API_KEY;
+  try {
+    assert.equal(providerStatus().active, 'stub');
+    assert.match(providerStatus().reason ?? '', /GROQ_API_KEY/);
+    const token = await user();
+    const final = await chat(token, 'breakfast above 100');
+    assert.equal(final.meta?.provider, 'stub');
+    assert.match(final.reply, /breakfast/i, `the stub should still answer: ${final.reply}`);
+  } finally {
+    process.env.GROQ_API_KEY = saved;
+  }
+});
+
+test('a provider that errors falls back to the stub and says why', async () => {
+  const good = process.env.LLM_BASE_URL;
+  process.env.LLM_BASE_URL = 'http://127.0.0.1:1/openai/v1';
+  try {
+    const token = await user();
+    const final = await chat(token, 'I am hungry');
+    assert.equal(final.meta?.provider, 'stub', 'the answer should come from the stub');
+    assert.equal(final.meta?.requested_provider, 'groq', 'and it should say which provider was asked');
+    assert.ok(final.meta?.fallback_reason, 'and why it fell back');
+    assert.ok(final.reply.length > 0, 'the user still gets an answer');
+  } finally {
+    process.env.LLM_BASE_URL = good;
+  }
+});

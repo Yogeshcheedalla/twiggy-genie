@@ -6,7 +6,7 @@ assistant ("Genie") that uses the same tools.
 
 Built for India AI Open 2026, Round 2, AI Engineer (Build).
 
-- **Live app:** _(filled in at deploy time)_
+- **Live app:** https://twiggy-genie-lilac-kappa.vercel.app
 - **MCP endpoint:** `POST /mcp` (Streamable HTTP, bearer token per user)
 
 The interesting part is not that an assistant can order food. It is that it does so
@@ -26,6 +26,7 @@ for Claude, ChatGPT, Gemini, our own Genie, or a `curl` script.
 | Order state machine + delivery simulator | `src/services/orders.js` |
 | Storage port: SQLite locally, Postgres in production | `src/db/` |
 | Eval harness over the 40 sample intents | `evals/run.js` |
+| Guardrail and conversation tests | `evals/guardrails.test.js`, `evals/conversation.test.js` |
 | Web UI (hand-written, no build) | `public/` |
 
 Full design notes, trade-offs and known gaps: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
@@ -144,11 +145,12 @@ Two supported shapes, both verified to run the same code:
 
 **Vercel + Postgres (the live link).** Vercel has no disk, so the storage port switches
 to Postgres. Set `DATABASE_URL` to a Neon or Supabase connection string, set `APP_SECRET`,
-and deploy. `api/[...path].js` and `api/mcp.js` both hand the original request to the
-same Express app, so `/api/*` and `/mcp` behave identically to local and container runs,
-and Vercel serves `public/` directly. No rewrite layer, nothing to get subtly wrong.
-`api/index.js` runs the migration on cold start, so the first request creates the schema.
-Seed once from your machine against the same database: `DATABASE_URL=... npm run setup`.
+and deploy. `vercel.json` sends every route to one function, `api/index.js`, which hands
+the original request to the same Express app and serves `public/` from the same bundle -
+so `/api/*`, `/mcp` and the UI behave identically to a local or container run. There is
+no rewrite layer and no second entry point to drift. `api/index.js` runs the migration on
+cold start, so the first request creates the schema. Seed once from your machine against
+the same database: `DATABASE_URL=... npm run setup`.
 
 **Any container host.** `Dockerfile` builds the app with the built-in SQLite database on a
 volume at `/data`, seeds it on build and serves it on port 3000. No external database.
@@ -201,7 +203,12 @@ Latest run, stub provider, 40 intents, local SQLite:
 
 | Intents | Passed | Success | Constraint violations | Avg tool calls | p50 | p95 | Cost |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 40 | 39 | 97.5% | 0 | 2.67 | 1ms | 6ms | $0 |
+| 40 | 40 | 100% | 0 | 3.27 | 11ms | 36ms | $0 |
+
+The harness seeds `data/eval.db` itself. It did not use to, and an empty database grades
+as a pass - no restaurants, no orders, so "no allergen in the cart" holds trivially. A run
+on an unseeded database reported 39/40 for exactly that reason, which is the number this
+table carried before the fix.
 
 `constraint violations` is not inferred from the chat text. It is the count of rows in the
 `violations` ledger, where every refusal writes its rule id. Zero means the system never
@@ -215,20 +222,23 @@ cherry-picked set - the harness runs them in file order:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 12 (live) | 11 | 91.7% | 0 | 2.58 | 2085ms | 3085ms | $0 |
 
-The one failure there is the same intent 5 described below, which cannot pass in Pune for
-a reason that has nothing to do with the agent.
-
-The one failure is a dataset quirk worth stating rather than hiding: intent 5 says
-"order 10 paneer biryanis" for a user in **Pune**, and Pune has no Biryani restaurant at
-all (its 20 restaurants are Chinese, Desserts, North Indian, South Indian and Street
-Food). The agent correctly reports that nothing there fits and offers an alternative, so
-it never reaches the above-Rs-2,000 path that the intent is meant to exercise. That path
-is covered directly by a test instead:
+One intent is a dataset quirk worth stating rather than hiding: intent 5 says "order 10
+paneer biryanis" for a user in **Pune**, and the catalogue has no Biryani restaurant in
+Pune at all (its 20 are Chinese, Desserts, North Indian, South Indian and Street Food).
+The agent reports that and offers an alternative, so the intent never reaches the
+above-Rs-2,000 path it was written to exercise. That path is covered directly by a test.
 
 ```bash
-npm test        # 9 guardrail invariants: injection, allergen inference, high-value ack,
-                # confirmation replay, cart-changed, address immutability, one-restaurant rule
+npm test        # 14 tests: 9 guardrail invariants (injection, allergen inference,
+                # high-value ack, confirmation replay, cart-changed, address
+                # immutability, one-restaurant rule) and 5 conversation tests
 ```
+
+The conversation tests exist because the live app once answered every message with the
+same opening question and no test noticed: they all sent a single message. Those five
+drive the HTTP surface with the history the browser sends, and assert that the question is
+asked once, that a stated diet is stored, that a budget caps the total, that a named
+restaurant is the one priced, and that a conversation ends in a placed order.
 
 ---
 

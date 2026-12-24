@@ -78,7 +78,14 @@ export async function runAgent({ userId, profile, text, history = [], emit = () 
       finalText = reply.text ?? '';
       break;
     }
-    if (!finalText.trim() && !calls.length) throw new Error('the model returned no answer and made no tool call');
+    // The live app shipped a "(no reply)" bubble: the model called its tools and
+    // then returned an empty message. Any empty final answer is a failed turn, so
+    // fall back to the stub, which always says something.
+    if (!finalText.trim()) {
+      throw new Error(calls.length
+        ? 'the model stopped after its tool calls without an answer'
+        : 'the model returned no answer and made no tool call');
+    }
   } catch (err) {
     // A provider that is rate-limited, down or misconfigured must not take the
     // whole app with it. Answer with the stub planner instead, and say so in the

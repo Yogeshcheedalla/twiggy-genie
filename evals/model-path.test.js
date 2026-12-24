@@ -148,3 +148,36 @@ test('a provider that errors falls back to the stub and says why', async () => {
     process.env.LLM_BASE_URL = good;
   }
 });
+
+test('an empty model answer falls back instead of sending "(no reply)"', async () => {
+  // The live app showed a "(no reply)" bubble: the model made its tool calls and
+  // then answered with nothing. That turn must not reach the user empty.
+  const { runAgent } = await import('../src/agent/loop.js');
+  const saved = process.env.LLM_BASE_URL;
+  const silent = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: '' } }] }));
+    });
+  });
+  await new Promise((r) => silent.listen(0, '127.0.0.1', r));
+  process.env.LLM_BASE_URL = `http://127.0.0.1:${silent.address().port}/openai/v1`;
+  try {
+    const { getProfile } = await import('../src/services/accounts.js');
+    const u = await createUser({
+      email: `silent-${Date.now()}@twiggy.test`,
+      diet: 'veg',
+      allergens: [],
+      city: 'Bengaluru',
+      address_line: '5 Test Lane, Bengaluru',
+    });
+    const result = await runAgent({ userId: u.id, profile: await getProfile(u.id), text: 'romantic date' });
+    assert.equal(result.provider, 'stub', 'an empty answer should fall back to the stub');
+    assert.match(result.fallback_reason ?? '', /no answer|without an answer/);
+    assert.ok(result.reply.trim().length > 0, 'the user must get a reply');
+  } finally {
+    process.env.LLM_BASE_URL = saved;
+    silent.close();
+  }
+});

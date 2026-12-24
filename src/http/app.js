@@ -334,6 +334,11 @@ export function createApp() {
   app.use((err, req, res, next) => {
     console.error('[error]', err?.message);
     if (res.headersSent) return res.end();
+    // A body the server cannot parse is the caller's mistake, not ours. It used
+    // to come back as 500 INTERNAL, which reads like a broken server.
+    if (err instanceof SyntaxError && err.status >= 400 && err.status < 500) {
+      return res.status(400).json({ ok: false, error: { code: 'INVALID_JSON', message: 'The request body is not valid JSON' } });
+    }
     res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: err?.message ?? 'Something broke' } });
   });
 

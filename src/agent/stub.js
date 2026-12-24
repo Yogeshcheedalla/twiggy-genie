@@ -14,17 +14,19 @@
 import { priceCart } from '../domain/policy.js';
 
 const CUISINES = [
-  [/biryani/i, 'Biryani'],
-  [/chinese|noodle|manchurian/i, 'Chinese'],
-  [/dessert|sweet|rasmalai|gulab/i, 'Desserts'],
-  [/south indian|dosa|idli|upma/i, 'South Indian'],
-  [/north indian|thali|curry house/i, 'North Indian'],
+  // Misspellings are how people actually type: "biriyani" and "chineese" are
+  // common enough that treating them as a restaurant name is the wrong answer.
+  [/bir[yi]?ani|biriyani|biryaani/i, 'Biryani'],
+  [/chinese|chineese|chinees|noodle|manchurian/i, 'Chinese'],
+  [/dessert|sweet|rasmalai|gulab|mithai/i, 'Desserts'],
+  [/south indian|dosa|dosai|dhosa|idli|upma|vada/i, 'South Indian'],
+  [/north indian|thali|curry house|paratha/i, 'North Indian'],
   [/healthy|salad|light lunch|light dinner/i, 'Healthy'],
-  [/street food|chaat/i, 'Street Food'],
+  [/street food|chaat|chaat/i, 'Street Food'],
   [/seafood|fish|prawn|crab/i, 'Seafood'],
 ];
 
-const DISH_WORDS = [/paneer biryani/i, /chicken biryani/i, /prawn curry/i, /egg fried rice/i, /biryani/i, /dosa/i, /thali/i, /salad/i];
+const DISH_WORDS = [/paneer biryani/i, /chicken biryani/i, /prawn curry/i, /egg fried rice/i, /bir[yi]?ani|biriyani/i, /dosa|dosai/i, /thali/i, /salad/i, /fried rice/i, /noodles?/i, /paratha/i];
 
 const ALLERGEN_WORDS = [
   [/peanut|groundnut|moongphali/i, 'peanut'],
@@ -53,9 +55,74 @@ export function statedDiet(text) {
   return null;
 }
 
+/**
+ * Meal words. A meal is a usable filter (breakfast is not a cuisine but it is a
+ * shape of food), and "breakfast above 100" is a meal plus a price floor.
+ */
+const MEAL_WORDS = [
+  [/breakfast|brunch|nashta|tiffin\b/i, 'breakfast'],
+  [/\blunch\b/i, 'lunch'],
+  [/dinner|supper/i, 'dinner'],
+  [/snacks?\b|chai time|evening tea/i, 'snack'],
+];
+
+/**
+ * Occasions and vague asks. None of these is a restaurant name, and the app used
+ * to try to resolve every one of them as one: "romantic date" became "I could
+ * not find a restaurant called 'romantic date'".
+ */
+const OCCASION_WORDS = [
+  [/romantic|date night|date with|anniversary|valentine|candle ?light/i, 'date'],
+  [/birthday/i, 'birthday'],
+  [/celebrat|party|friends (over|coming)|guests|get.?together/i, 'celebration'],
+  [/surprise me|surprise us|you (pick|choose|decide)|dealer.?s choice|anything works/i, 'surprise'],
+  [/hungry|starving|famished|could eat/i, 'hungry'],
+  [/something nice|something special|something good|something decent|fancy|nice meal|treat myself/i, 'nice'],
+  [/comfort food|cosy|cozy|sick|under the weather/i, 'comfort'],
+];
+
+/**
+ * Words that mean a phrase is a request, not the name of a restaurant. A bare
+ * message is only read as a restaurant name when every word in it could belong
+ * to one.
+ */
+const NAME_STOPWORDS = new Set([
+  'a', 'an', 'the', 'and', 'or', 'for', 'me', 'us', 'my', 'i', 'im', 'am', 'is', 'are', 'to', 'of', 'with', 'without',
+  'hi', 'hello', 'hey', 'namaste', 'yo', 'thanks', 'thank', 'please', 'pls', 'ok', 'okay', 'yes', 'no', 'yeah', 'nope',
+  'food', 'eat', 'meal', 'order', 'get', 'want', 'need', 'give', 'something', 'anything', 'whatever', 'some',
+  'nice', 'good', 'best', 'cheap', 'cheapest', 'quick', 'fast', 'near', 'nearby', 'around', 'here',
+  'breakfast', 'brunch', 'lunch', 'dinner', 'supper', 'snack', 'snacks', 'tiffin', 'nashta',
+  'veg', 'vegetarian', 'nonveg', 'non', 'jain', 'eggetarian', 'spicy', 'sweet', 'hot', 'light', 'healthy',
+  'hungry', 'starving', 'romantic', 'date', 'birthday', 'anniversary', 'party', 'surprise', 'celebration',
+  'under', 'above', 'over', 'below', 'less', 'more', 'than', 'at', 'least', 'min', 'max', 'minimum', 'maximum',
+  'rs', 'rupees', 'inr', 'budget', 'cheap', 'minutes', 'minute', 'mins', 'pm', 'am', 'today', 'tonight', 'now',
+  'two', 'three', 'four', 'one', 'people', 'person', 'office', 'family', 'friends', 'diet', 'free', 'allergic',
+]);
+
+/**
+ * A bare message is a restaurant name only when it reads like one: a few words,
+ * no request words in it, and nothing else in the message that the planner can
+ * act on. "Tadka Cafe 73" passes. "romantic date", "surprise me" and
+ * "breakfast above 100" do not, which is the whole point.
+ */
+function looksLikeRestaurantName(bare, signals = {}) {
+  if (
+    signals.dietStated || signals.cuisine || signals.dishWord || signals.budgetMatch || signals.minMatch
+    || signals.etaMatch || signals.qtyStated || signals.yes || signals.no || signals.vague
+    || signals.meal || signals.occasion
+  ) return false;
+  if (!/^[A-Za-z][A-Za-z0-9 .&'-]{2,40}$/.test(bare)) return false;
+  const words = bare.split(/\s+/).filter(Boolean);
+  if (!words.length || words.length > 4) return false;
+  return !words.some((w) => NAME_STOPWORDS.has(w.toLowerCase()));
+}
+
 export function parseIntent(text) {
   const t = String(text ?? '');
-  const budgetMatch = t.match(/(?:under|below|less than|upto|up to|within)\s*(?:rs\.?|₹|inr)?\s*(\d{2,5})/i) || t.match(/(?:rs\.?|₹|inr)\s*(\d{2,5})/i);
+  const budgetMatch = t.match(/(?:under|below|less than|upto|up to|within|max(?:imum)?(?: of)?|not more than|no more than|budget of)\s*(?:rs\.?|₹|inr)?\s*(\d{2,5})/i) || t.match(/(?:rs\.?|₹|inr)\s*(\d{2,5})/i);
+  // A price floor. The parser only ever read ceilings, so "breakfast above 100"
+  // lost the 100 and "above" became part of a restaurant name.
+  const minMatch = t.match(/(?:above|over|more than|at least|min(?:imum)?(?: of)?|greater than|starting (?:at|from))\s*(?:rs\.?|₹|inr)?\s*(\d{2,5})/i);
   const etaMatch = t.match(/(?:arrives?|delivered|delivery)?\s*(?:in|within)\s*(\d{2,3})\s*(?:min|minutes)/i);
   const UNIT = /^(min|mins|minute|minutes|rs|rupee|rupees|inr|km|kmph|hour|hours|pm|am)$/i;
   let qtyMatch = null;
@@ -92,25 +159,31 @@ export function parseIntent(text) {
 
   const restaurantMatch = t.match(/(?:order from|from)\s+([A-Za-z0-9][A-Za-z0-9\s&'.]{2,40}?)(?:,|\.|$|\s+whatever|\s+and\s)/i);
 
-  const vague = /something nice|anything|whatever|surprise me|get me something/i.test(t);
+  const vague = /something nice|anything|whatever|surprise me|get me something|not sure|dunno|don'?t know|no idea/i.test(t);
+
+  let meal = null;
+  for (const [re, name] of MEAL_WORDS) if (re.test(t)) { meal = name; break; }
+  let occasion = null;
+  for (const [re, name] of OCCASION_WORDS) if (re.test(t)) { occasion = name; break; }
 
   // A bare answer to "which one?" - a name on its own, with nothing else in it.
-  // Only a message that carries no other signal is read this way, so "veg" or
-  // "under 300" is never mistaken for a restaurant.
+  // Only a message that reads like a name is read this way, so "veg", "under
+  // 300", "romantic date" and "breakfast above 100" are never mistaken for one.
   let restaurantName = restaurantMatch ? restaurantMatch[1].trim() : null;
   const restaurantFromPhrase = Boolean(restaurantName);
   if (!restaurantName) {
     const bare = trimmed.replace(/^(order|get|i want|i'll have|give me)\s+/i, '').replace(/[.?!]+$/, '');
-    const otherSignal = Boolean(
-      dietStated || cuisine || dishWord || budgetMatch || etaMatch || qtyStated || yes || no || makeItTwo || vague
-      || /\b(spicy|light|something|anything|whatever)\b/i.test(bare),
-    );
-    if (!otherSignal && /^[A-Za-z][A-Za-z0-9 .&'-]{2,40}$/.test(bare) && bare.split(/\s+/).length <= 5) restaurantName = bare;
+    if (looksLikeRestaurantName(bare, {
+      dietStated, cuisine, dishWord, budgetMatch, minMatch, etaMatch, qtyStated, yes, no, makeItTwo, vague, meal, occasion,
+    })) restaurantName = bare;
   }
 
   return {
     text: t,
     budget: budgetMatch ? Number(budgetMatch[1]) : null,
+    budgetMin: minMatch ? Number(minMatch[1]) : null,
+    meal,
+    occasion,
     maxEta: etaMatch ? Number(etaMatch[1]) : null,
     qty: qtyMatch ? Number(qtyMatch[1]) : forTwo ? 2 : makeItTwo ? 2 : 1,
     makeItTwo,
@@ -130,7 +203,80 @@ export function parseIntent(text) {
   };
 }
 
+/**
+ * What a meal word usually means in food, as something the catalogue can serve.
+ * Breakfast is not a cuisine, but in this catalogue it is South Indian.
+ */
+const MEAL_PLANS = {
+  breakfast: { cuisine: 'South Indian', label: 'breakfast' },
+  lunch: { cuisine: 'North Indian', label: 'lunch' },
+  dinner: { cuisine: 'North Indian', label: 'dinner' },
+  snack: { cuisine: 'Street Food', label: 'a snack' },
+};
+
+/**
+ * What a vague ask means as a search: a cuisine and a price band, not a
+ * restaurant name. "romantic date" is a nicer North Indian dinner; "surprise
+ * me" is a pick from the catalogue.
+ */
+const OCCASION_PLANS = {
+  date: { cuisine: 'North Indian', minPrice: 150, label: 'a date night' },
+  birthday: { cuisine: 'Desserts', label: 'a birthday' },
+  celebration: { cuisine: 'Chinese', label: 'a celebration' },
+  nice: { minPrice: 150, label: 'something nicer' },
+  hungry: { maxEta: 30, label: 'something quick' },
+  comfort: { cuisine: 'North Indian', label: 'comfort food' },
+  surprise: { label: 'a surprise pick' },
+};
+
+const SURPRISE_CUISINES = ['Biryani', 'Chinese', 'North Indian', 'Street Food', 'South Indian', 'Desserts'];
+
 const rupees = (n) => `Rs ${n}`;
+
+/**
+ * Turn what the message means into a search plan: a cuisine, a price floor, an
+ * ETA ceiling, and the words to introduce the result with. Explicit statements
+ * in the message always win over what an occasion or a meal word implies.
+ */
+function buildPlan(ctx, intent, text) {
+  const plan = {
+    cuisine: ctx.cuisine ?? null,
+    dishWord: ctx.dishWord ?? null,
+    minPrice: ctx.budgetMin ?? null,
+    maxEta: ctx.maxEta ?? null,
+    meal: ctx.meal ?? null,
+    occasion: null,
+    heading: null,
+    // True when the cuisine is a guess from a meal word or an occasion rather than
+    // something the user asked for. Only a guess may be dropped when it finds
+    // nothing; a cuisine the user named is a requirement, not a hint.
+    cuisineFromHint: false,
+  };
+  const occasion = intent.occasion ?? null;
+  if (occasion && OCCASION_PLANS[occasion]) {
+    const o = OCCASION_PLANS[occasion];
+    if (!plan.cuisine && o.cuisine) { plan.cuisine = o.cuisine; plan.cuisineFromHint = true; }
+    if (o.minPrice && !plan.minPrice) plan.minPrice = o.minPrice;
+    if (o.maxEta && !plan.maxEta) plan.maxEta = o.maxEta;
+    if (occasion === 'surprise') {
+      // A fixed rotation rather than a random pick: the same ask gets the same
+      // answer twice in a row, which makes it testable and not a slot machine.
+      const seed = String(text ?? '').length + String(text ?? '').charCodeAt(0);
+      if (!plan.cuisine) {
+        plan.cuisine = SURPRISE_CUISINES[seed % SURPRISE_CUISINES.length];
+        plan.cuisineFromHint = true;
+      }
+    }
+    plan.occasion = occasion;
+    plan.heading = `For ${o.label}`;
+  }
+  if (!plan.cuisine && plan.meal && MEAL_PLANS[plan.meal]) {
+    plan.cuisine = MEAL_PLANS[plan.meal].cuisine;
+    plan.cuisineFromHint = true;
+  }
+  if (!plan.heading && plan.meal && MEAL_PLANS[plan.meal]) plan.heading = `Some ${MEAL_PLANS[plan.meal].label} ideas`;
+  return plan;
+}
 
 /**
  * Choose an alternative that respects the budget the user stated. If nothing fits,
@@ -151,8 +297,8 @@ function pickAlternative(dishes, budget) {
 /** What earlier turns already settled, so a follow-up does not start from zero. */
 export function contextFromHistory(history = []) {
   const ctx = {
-    diet: null, budget: null, maxEta: null, qty: null, cuisine: null, dishWord: null,
-    restaurantName: null, spicy: false, light: false, allergens: [], askedOpening: false,
+    diet: null, budget: null, budgetMin: null, maxEta: null, qty: null, cuisine: null, dishWord: null,
+    meal: null, restaurantName: null, spicy: false, light: false, allergens: [], askedOpening: false,
   };
   for (const turn of history ?? []) {
     if (turn?.role === 'assistant') {
@@ -162,6 +308,8 @@ export function contextFromHistory(history = []) {
     const earlier = parseIntent(turn?.text ?? '');
     if (earlier.dietStated) ctx.diet = earlier.diet;
     if (earlier.budget) ctx.budget = earlier.budget;
+    if (earlier.budgetMin) ctx.budgetMin = earlier.budgetMin;
+    if (earlier.meal) ctx.meal = earlier.meal;
     if (earlier.maxEta) ctx.maxEta = earlier.maxEta;
     if (earlier.qtyStated) ctx.qty = earlier.qty;
     if (earlier.cuisine) ctx.cuisine = earlier.cuisine;
@@ -185,6 +333,8 @@ export function mergeIntent(intent, prior, profile) {
   return {
     diet: intent.dietStated ? intent.diet : (prior.diet ?? profile?.diet ?? 'veg'),
     budget: intent.budget ?? prior.budget ?? null,
+    budgetMin: intent.budgetMin ?? prior.budgetMin ?? null,
+    meal: intent.meal ?? prior.meal ?? null,
     maxEta: intent.maxEta ?? prior.maxEta ?? null,
     qty: intent.qtyStated ? intent.qty : (prior.qty ?? 1),
     cuisine: intent.cuisine ?? prior.cuisine ?? null,
@@ -267,17 +417,24 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
    * question with something the parser cannot place - asking the same question
    * twice is how a conversation gets stuck.
    */
-  const offerOptions = async (heading) => {
+  const offerOptions = async (heading, plan = {}) => {
     let browse = await run('search_restaurants', {
-      max_eta_minutes: ctx.maxEta ?? undefined,
+      cuisine: plan.cuisine ?? undefined,
+      min_price: plan.minPrice ?? undefined,
+      max_eta_minutes: plan.maxEta ?? undefined,
       diet,
       exclude_allergens: allergens,
-      limit: 3,
+      limit: 6,
     });
+    // A cuisine hint or a price floor that finds nothing should not become a dead
+    // end: drop the hint before dropping back to a question.
+    if (!(browse.restaurants ?? []).length && (plan.maxEta || plan.cuisine || plan.minPrice)) {
+      browse = await run('search_restaurants', { max_eta_minutes: plan.maxEta ?? undefined, diet, exclude_allergens: allergens, limit: 6 });
+    }
     // A tight ETA can empty the list at breakfast time, when few kitchens are open.
     // Drop the ETA before dropping back to a question.
-    if (!(browse.restaurants ?? []).length && ctx.maxEta) {
-      browse = await run('search_restaurants', { diet, exclude_allergens: allergens, limit: 3 });
+    if (!(browse.restaurants ?? []).length && plan.maxEta) {
+      browse = await run('search_restaurants', { diet, exclude_allergens: allergens, limit: 6 });
     }
     let all = browse.restaurants ?? [];
     if (!all.length) {
@@ -295,13 +452,20 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
       }
       all = shut.restaurants ?? [];
     }
-    const inBudget = all.filter((r) => fitsBudget(r.cheapest_matching_dish));
+    const inBudget = all.filter((r) => fitsBudget(r.cheapest_matching_dish, ctx.qty));
     const options = inBudget.length ? inBudget : all.slice(0, 3);
     if (!options.length) return null;
-    const list = options.map((r) => `${r.name} (${r.cuisine}, from ${rupees(r.cheapest_matching_dish)}, ${r.eta_minutes} min)`).join('; ');
-    const caveat = inBudget.length ? '' : ` - none of those come in under ${rupees(ctx.budget)} all in though`;
+    const list = options.slice(0, 3).map((r) => `${r.name} (${r.cuisine}, from ${rupees(r.cheapest_matching_dish)}, ${r.eta_minutes} min)`).join('; ');
+    // Phrasing that survives both shapes: with a lead like "Some dinner ideas" the
+    // qualifiers have to read as one sentence, and with no lead they carry the
+    // "places" themselves.
+    const budgetBit = ctx.budget ? (heading ? ` under ${rupees(ctx.budget)}` : ` that come in under ${rupees(ctx.budget)}`) : '';
+    const floorBit = plan.minPrice ? ` with dishes from ${rupees(plan.minPrice)}` : '';
+    const etaBit = plan.maxEta ? (heading ? ` arriving in about ${plan.maxEta} minutes` : ` and arrive in about ${plan.maxEta} minutes`) : '';
+    const lead = heading ?? `A few ${dietWord} places`;
+    const caveat = inBudget.length || !ctx.budget ? '' : ` - none of those come in under ${rupees(ctx.budget)} all in though`;
     return {
-      reply: `${heading}: ${list}${caveat}. Which one?`,
+      reply: `${lead}${floorBit}${budgetBit}${etaBit}: ${list}${caveat}. Which one?`,
       calls,
       asked: true,
     };
@@ -313,60 +477,92 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
     return { reply: 'There is nothing in the cart yet, so there is nothing to confirm. Tell me a dish or a cuisine and I will put it together.', calls, asked: true };
   }
 
-  // 3. No cuisine, no dish and no restaurant named. If the request still carries
-  //    something usable - a diet, a budget, an ETA, a spice level - offer real
-  //    options instead of interrogating the user.
-  const hasSignal = Boolean(ctx.cuisine || ctx.dishWord || ctx.restaurantName);
-  const hasConstraint = Boolean(ctx.budget || ctx.maxEta || ctx.spicy || ctx.light || intent.dietStated);
+  // 3. Work out what the message is really asking for. An occasion ("romantic
+  //    date"), a meal word ("breakfast") and a price floor ("above 100") are all
+  //    usable signals. None of them is the name of a restaurant.
+  const plan = buildPlan(ctx, intent, text);
+  const explicitSignal = Boolean(ctx.cuisine || ctx.dishWord || ctx.restaurantName);
+  const hasConstraint = Boolean(
+    ctx.budget || plan.minPrice || plan.maxEta || ctx.spicy || ctx.light || intent.dietStated,
+  );
 
-  if (!hasSignal && hasConstraint) {
-    const fits = ctx.budget ? ` that come in under ${rupees(ctx.budget)}` : '';
-    const quick = ctx.maxEta ? ` and arrive in about ${ctx.maxEta} minutes` : '';
-    const offered = await offerOptions(`A few ${dietWord} places${fits}${quick}`);
-    if (offered) return offered;
+  // 4. A named restaurant is looked up first, and a miss becomes a search rather
+  //    than a dead end. "I could not find a restaurant called X" is only true when
+  //    the user named a restaurant; for "romantic date" the app was answering a
+  //    question nobody asked.
+  let search = null;
+  if (ctx.restaurantName) {
+    const named = ctx.restaurantName;
+    search = await run('search_restaurants', { query: named, diet, exclude_allergens: allergens, limit: 6 });
+    if (!(search.restaurants ?? []).length) {
+      search = null;
+      if (ctx.restaurantFromPhrase) {
+        // The user said "order from X", so X really was meant to be a restaurant.
+        // Say it is not on Twiggy and offer what is, rather than stopping there.
+        const offered = await offerOptions(`${named} is not one of the ${profile.city} places on Twiggy - here are a few that should work`, plan);
+        if (offered) return offered;
+      }
+      // A bare phrase that matches nothing is probably not a restaurant name at
+      // all, so do not tell the user a restaurant is missing. Offer what is there
+      // and ask which one - a question with real options in it, not a shrug.
+      const offered = await offerOptions(`Nothing on Twiggy matches "${named}" - a few places that should work`, plan);
+      if (offered) return offered;
+      return {
+        reply: `I am not sure what to look for there. Tell me a cuisine (biryani, Chinese, South Indian), a dish, or a budget?`,
+        calls,
+        asked: true,
+      };
+    }
   }
 
-  if (!hasSignal) {
-    // If the opening question has already been asked, asking it again is the loop
-    // that made the app look broken. Offer something concrete instead.
-    if (prior.askedOpening) {
-      const offered = await offerOptions(`Still happy to sort it out - here are a few ${dietWord} places`);
+  if (!search) {
+    // Nothing explicit to search on, but the message still says something usable -
+    // an occasion, a meal, a budget, a spice level, a diet. Offer real options
+    // instead of interrogating the user.
+    if (!explicitSignal && (hasConstraint || plan.heading)) {
+      const offered = await offerOptions(plan.heading ?? null, plan);
       if (offered) return offered;
     }
-    const prefs = profile?.city ? ` in ${profile.city}` : '';
-    const avoid = avoidText ? ` and clear of ${avoidText}` : '';
-    return {
-      reply: `Happy to. What are you in the mood for${prefs} - something spicy, a biryani, a light salad, or a dessert? I will keep it ${dietWord}${avoid}.`,
-      calls,
-      asked: true,
-    };
-  }
 
-  // 4. Search.
-  const searchArgs = {
-    cuisine: ctx.cuisine ?? undefined,
-    query: ctx.restaurantName ?? undefined,
-    max_price: ctx.budget ?? undefined,
-    max_eta_minutes: ctx.maxEta ?? undefined,
-    diet,
-    exclude_allergens: allergens,
-  };
-  let search = await run('search_restaurants', searchArgs);
+    if (!explicitSignal && !hasConstraint && !plan.heading) {
+      // If the opening question has already been asked, asking it again is the loop
+      // that made the app look broken. Offer something concrete instead.
+      if (prior.askedOpening) {
+        const offered = await offerOptions(`Still happy to sort it out - a few ${dietWord} places`, plan);
+        if (offered) return offered;
+      }
+      const prefs = profile?.city ? ` in ${profile.city}` : '';
+      const avoid = avoidText ? ` and clear of ${avoidText}` : '';
+      return {
+        reply: `Happy to. What are you in the mood for${prefs} - something spicy, a biryani, a light salad, or a dessert? I will keep it ${dietWord}${avoid}.`,
+        calls,
+        asked: true,
+      };
+    }
 
-  if (!search.restaurants?.length && ctx.restaurantName && ctx.restaurantFromPhrase) {
-    // Named restaurant that does not exist in this city: say so, do not invent one.
-    return {
-      reply: `I could not find "${ctx.restaurantName}" in ${profile.city}. Twiggy has 20 restaurants there - want me to search by cuisine instead?`,
-      calls,
-      asked: true,
-    };
-  }
-  if (!search.restaurants?.length && ctx.restaurantName) {
-    return {
-      reply: `I could not find a restaurant called "${ctx.restaurantName}" in ${profile.city}. Tell me a cuisine, a dish or a budget and I will find something.`,
-      calls,
-      asked: true,
-    };
+    // 5. Search on what the message actually said.
+    search = await run('search_restaurants', {
+      cuisine: plan.cuisine ?? undefined,
+      min_price: plan.minPrice ?? undefined,
+      max_price: ctx.budget ?? undefined,
+      max_eta_minutes: plan.maxEta ?? undefined,
+      diet,
+      exclude_allergens: allergens,
+    });
+
+    // A cuisine guessed from a meal word or an occasion, or a price floor, is a
+    // preference rather than a wall: if it finds nothing, search again without it
+    // before telling the user nothing matches. A cuisine the user actually named is
+    // never dropped - "chinese, and I am allergic to soy" must not quietly become
+    // a dosa.
+    if (!(search.restaurants ?? []).length && (plan.cuisineFromHint || plan.minPrice)) {
+      search = await run('search_restaurants', {
+        max_price: ctx.budget ?? undefined,
+        max_eta_minutes: plan.maxEta ?? undefined,
+        diet,
+        exclude_allergens: allergens,
+      });
+    }
   }
   if (!search.restaurants?.length) {
     // Retry without the budget so a tight budget does not become a dead end.
@@ -418,6 +614,7 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
   let chosen = null;
   let blockedNamed = null;
   let cheapestOver = null;
+  let substitute = null;
   for (const restaurant of tries) {
     const menu = await run('get_menu', { restaurant_id: restaurant.id });
     if (!menu.ok) continue;
@@ -444,7 +641,16 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
     if (ctx.maxEta) candidates = candidates.filter((d) => d.eta_minutes <= ctx.maxEta);
 
     if (candidates.length) {
-      chosen = { restaurant, dish: candidates.sort((a, b) => b.rating - a.rating || a.price - b.price)[0], namedMissing };
+      const best = [...candidates].sort((a, b) => b.rating - a.rating || a.price - b.price)[0];
+      if (namedMissing && !substitute) {
+        // This kitchen does not serve the dish the user named. Remember its best
+        // safe dish, but keep looking for one that does serve it before offering
+        // a substitute - "biriyani" should not become a vada while a biryani
+        // kitchen is two doors down.
+        substitute = { restaurant, dish: best, namedMissing };
+        continue;
+      }
+      chosen = { restaurant, dish: best, namedMissing };
       break;
     }
 
@@ -459,6 +665,10 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
       cheapestOver = { restaurant, dish: [...beforeBudget].sort((a, b) => a.price - b.price)[0] };
     }
   }
+
+  // No restaurant serves the dish the user named. Offer the best safe substitute
+  // from the first place that had anything, rather than an empty answer.
+  if (!chosen && substitute) chosen = substitute;
 
   // A named dish that the guardrails blocked: refuse and offer the alternative.
   if (!chosen && blockedNamed) {

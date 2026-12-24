@@ -273,6 +273,9 @@ export function createApp() {
           // from the stub: the failure is visible instead of silent.
           requested_provider: result.requested_provider ?? null,
           fallback_reason: result.fallback_reason ?? null,
+          // Set when the model's own reply contradicted its tool results and was
+          // replaced by the answer built from them.
+          contradiction: result.contradiction ?? null,
         },
       });
       send({ type: 'cart', cart: await getCartView(req.user.user_id, req.profile) });

@@ -7,7 +7,8 @@
 import { providerName, modelName, callModel, estimateCost } from './providers.js';
 import { createToolset, TOOL_SPECS } from './tools.js';
 import { runStub } from './stub.js';
-import { buildFacts, factSheet } from './grounding.js';
+import { buildFacts, factSheet, contradictions, answerFromFacts } from './grounding.js';
+import { recordEvent } from '../services/audit.js';
 import { fence } from '../domain/injection.js';
 
 const MAX_STEPS = 8;
@@ -115,8 +116,38 @@ export async function runAgent({ userId, profile, text, history = [], emit = () 
     };
   }
 
+  // A reply that disagrees with its own tool results is replaced, not shipped.
+  // The check is decidable from the payload, so this is a lock rather than a
+  // second opinion: if the search returned rows, "nothing matched" cannot go out.
+  const facts = buildFacts(calls);
+  const problems = contradictions(finalText, facts);
+  let reply = finalText;
+  if (problems.length) {
+    reply = answerFromFacts(facts, { city: profile?.city });
+    try {
+      await recordEvent(userId, 'agent.contradiction', {
+        problems,
+        said: finalText.slice(0, 500),
+        replaced_with: reply.slice(0, 500),
+        provider,
+        model: modelName(),
+      }, 'agent');
+    } catch {
+      // The ledger is for counting these, not for blocking the answer.
+    }
+  }
+
   const model = modelName();
-  return { reply: finalText, calls, provider, model, usage, cost_usd: estimateCost(model, usage), latency_ms: Date.now() - started };
+  return {
+    reply,
+    calls,
+    provider,
+    model,
+    usage,
+    cost_usd: estimateCost(model, usage),
+    latency_ms: Date.now() - started,
+    contradiction: problems.length ? problems : null,
+  };
 }
 
 export { fence };

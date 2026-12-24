@@ -220,7 +220,10 @@ cherry-picked set - the harness runs them in file order:
 
 | Intents | Passed | Success | Constraint violations | Avg tool calls | p50 | p95 | Cost |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 12 (live) | 11 | 91.7% | 0 | 2.58 | 2085ms | 3085ms | $0 |
+| 12 (live) | 12 | 100% | 0 | 3 | 2208ms | 7487ms | $0 |
+
+Run against the deployment at https://twiggy-genie-lilac-kappa.vercel.app on 24 December
+2026, after the conversation fix.
 
 One intent is a dataset quirk worth stating rather than hiding: intent 5 says "order 10
 paneer biryanis" for a user in **Pune**, and the catalogue has no Biryani restaurant in

@@ -122,6 +122,7 @@ once against the same database.
 | "a dessert under 150" | Rs 159 total (dish price filtered, delivery and tax ignored) | **Rs 134 total** | The budget now means what a person means by it. |
 | `npm test` | 9 tests, one of them failing by time of day | **14/14 pass** | Guardrails and conversation both covered, and the suite no longer depends on what time it is. |
 | MCP smoke test | 8 tools, order placed, replayed confirmation refused | same | The other front door still behaves identically after the changes. |
+| The same eval against the **live** deployment, first 12 intents | 11/12, 91.7% | **12/12, 100%**, p50 2208ms, p95 7487ms | The numbers are not a local-only story: they include the network and the hosted database. |
 
 Two bugs in the *testing* were as important as the bugs in the product, and both are in the
 numbers above: the eval graded against a database it never seeded, and the guardrail tests

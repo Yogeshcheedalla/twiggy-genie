@@ -207,6 +207,17 @@ Latest run, stub provider, 40 intents, local SQLite:
 `violations` ledger, where every refusal writes its rule id. Zero means the system never
 even attempted an order that broke a diet, an allergen or a budget.
 
+The same harness against the **deployed** link, so the numbers include real network
+latency to the hosted database. This is the first 12 of the 40 intents, not a
+cherry-picked set - the harness runs them in file order:
+
+| Intents | Passed | Success | Constraint violations | Avg tool calls | p50 | p95 | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 12 (live) | 11 | 91.7% | 0 | 2.58 | 2085ms | 3085ms | $0 |
+
+The one failure there is the same intent 5 described below, which cannot pass in Pune for
+a reason that has nothing to do with the agent.
+
 The one failure is a dataset quirk worth stating rather than hiding: intent 5 says
 "order 10 paneer biryanis" for a user in **Pune**, and Pune has no Biryani restaurant at
 all (its 20 restaurants are Chinese, Desserts, North Indian, South Indian and Street

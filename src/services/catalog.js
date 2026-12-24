@@ -68,6 +68,9 @@ export async function searchRestaurants(options = {}) {
     // and the top-rated restaurant was used instead.
     query: textQuery = null,
     max_price = null,
+    // A price floor. "above 100" is a real thing people say, and it used to be
+    // dropped on the floor: only ceilings were ever read.
+    min_price = null,
     min_rating = null,
     max_eta_minutes = null,
     diet = profile.diet,
@@ -103,7 +106,7 @@ export async function searchRestaurants(options = {}) {
 
   const restaurants = restaurantRows.map(rowToRestaurant);
   if (!restaurants.length) {
-    return { restaurants: [], applied_filters: { city: cityName, cuisine, text: searchText, max_price, min_rating, max_eta_minutes, diet, exclude_allergens }, note: 'No restaurants matched those filters.' };
+    return { restaurants: [], applied_filters: { city: cityName, cuisine, text: searchText, max_price, min_price, min_rating, max_eta_minutes, diet, exclude_allergens }, note: 'No restaurants matched those filters.' };
   }
 
   const ids = restaurants.map((r) => r.id);
@@ -112,6 +115,10 @@ export async function searchRestaurants(options = {}) {
   if (max_price != null) {
     dishFilters.push('price <= ?');
     dishParams.push(Number(max_price));
+  }
+  if (min_price != null) {
+    dishFilters.push('price >= ?');
+    dishParams.push(Number(min_price));
   }
   const { rows: dishRows } = await query(
     `SELECT * FROM dishes WHERE ${dishFilters.join(' AND ')} ORDER BY rating DESC`,
@@ -164,6 +171,7 @@ export async function searchRestaurants(options = {}) {
       cuisine,
       text,
       max_price,
+      min_price,
       min_rating,
       max_eta_minutes,
       diet,

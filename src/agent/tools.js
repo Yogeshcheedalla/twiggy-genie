@@ -20,6 +20,7 @@ export const TOOL_SPECS = [
       cuisine: { type: 'string' },
       query: { type: 'string' },
       max_price: { type: 'number' },
+      min_price: { type: 'number' },
       min_rating: { type: 'number' },
       max_eta_minutes: { type: 'number' },
       limit: { type: 'number' },

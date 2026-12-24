@@ -59,6 +59,7 @@ export function createMcpServer(userId) {
         cuisine: z.string().optional().describe('Cuisine substring, e.g. "Biryani", "Chinese".'),
         query: z.string().optional().describe('Free text matched against name, cuisine and description. Use a restaurant name here to look one up.'),
         max_price: z.number().positive().optional().describe('Maximum price for a single dish, in rupees.'),
+        min_price: z.number().positive().optional().describe('Minimum price for a single dish, in rupees. Use it for a floor such as "above 100".'),
         min_rating: z.number().min(0).max(5).optional(),
         max_eta_minutes: z.number().positive().optional().describe('Maximum total delivery ETA in minutes.'),
         diet: z.enum(DIETS).optional().describe('Override the diet for this search only. Rarely needed.'),

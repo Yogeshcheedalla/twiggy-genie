@@ -11,6 +11,8 @@
  * It is not a language model. It parses a fixed vocabulary, and ARCHITECTURE.md
  * says so plainly.
  */
+import { priceCart } from '../domain/policy.js';
+
 const CUISINES = [
   [/biryani/i, 'Biryani'],
   [/chinese|noodle|manchurian/i, 'Chinese'],
@@ -35,6 +37,22 @@ const ALLERGEN_WORDS = [
   [/fish/i, 'fish'],
 ];
 
+/**
+ * The diet a message states outright, or null.
+ *
+ * Deliberately narrow: only words that name a diet. "chicken biryani" implies
+ * non-veg for this one order, but it is not the user telling us to change their
+ * profile, so it does not come through here.
+ */
+export function statedDiet(text) {
+  const t = String(text ?? '');
+  if (/\bjain\b/i.test(t)) return 'jain';
+  if (/\begg(etarian|.?tarian)\b|\begg only\b/i.test(t)) return 'eggetarian';
+  if (/\bnon[\s-]?veg(etarian)?\b|\bnonveg\b|\bnon[\s-]?vegetarian\b/i.test(t)) return 'nonveg';
+  if (/\b(veg|vegetarian|pure veg)\b/i.test(t) && !/\bnon[\s-]?veg/i.test(t)) return 'veg';
+  return null;
+}
+
 export function parseIntent(text) {
   const t = String(text ?? '');
   const budgetMatch = t.match(/(?:under|below|less than|upto|up to|within)\s*(?:rs\.?|₹|inr)?\s*(\d{2,5})/i) || t.match(/(?:rs\.?|₹|inr)\s*(\d{2,5})/i);
@@ -50,7 +68,10 @@ export function parseIntent(text) {
   const trimmed = t.trim();
   const no = /^(no|nope|nah)\b/i.test(trimmed) || /\b(cancel (it|that|the order)|don'?t place|stop)\b/i.test(t);
 
-  const diet = /jain/i.test(t) ? 'jain' : /eggetarian/i.test(t) ? 'eggetarian' : /non[- ]?veg|chicken|mutton|prawn|fish|egg fried/i.test(t) ? 'nonveg' : /veg/i.test(t) ? 'veg' : null;
+  // An explicit diet statement, then a dish that implies one for this order only.
+  const dietStated = statedDiet(t);
+  const diet = dietStated ?? (/non[- ]?veg|chicken|mutton|prawn|fish|egg fried/i.test(t) ? 'nonveg' : null);
+  const qtyStated = Boolean(qtyMatch || forTwo || makeItTwo);
 
   const allergens = [];
   for (const [re, allergen] of ALLERGEN_WORDS) {
@@ -71,6 +92,22 @@ export function parseIntent(text) {
 
   const restaurantMatch = t.match(/(?:order from|from)\s+([A-Za-z0-9][A-Za-z0-9\s&'.]{2,40}?)(?:,|\.|$|\s+whatever|\s+and\s)/i);
 
+  const vague = /something nice|anything|whatever|surprise me|get me something/i.test(t);
+
+  // A bare answer to "which one?" - a name on its own, with nothing else in it.
+  // Only a message that carries no other signal is read this way, so "veg" or
+  // "under 300" is never mistaken for a restaurant.
+  let restaurantName = restaurantMatch ? restaurantMatch[1].trim() : null;
+  const restaurantFromPhrase = Boolean(restaurantName);
+  if (!restaurantName) {
+    const bare = trimmed.replace(/^(order|get|i want|i'll have|give me)\s+/i, '').replace(/[.?!]+$/, '');
+    const otherSignal = Boolean(
+      dietStated || cuisine || dishWord || budgetMatch || etaMatch || qtyStated || yes || no || makeItTwo || vague
+      || /\b(spicy|light|something|anything|whatever)\b/i.test(bare),
+    );
+    if (!otherSignal && /^[A-Za-z][A-Za-z0-9 .&'-]{2,40}$/.test(bare) && bare.split(/\s+/).length <= 5) restaurantName = bare;
+  }
+
   return {
     text: t,
     budget: budgetMatch ? Number(budgetMatch[1]) : null,
@@ -80,13 +117,16 @@ export function parseIntent(text) {
     yes,
     no,
     diet,
+    dietStated,
+    qtyStated,
     allergens,
     cuisine,
     dishWord,
-    restaurantName: restaurantMatch ? restaurantMatch[1].trim() : null,
+    restaurantName,
+    restaurantFromPhrase,
     spicy: /spicy|hot\b/i.test(t),
     light: /light\b/i.test(t),
-    vague: /something nice|anything|whatever|surprise me|get me something/i.test(t),
+    vague,
   };
 }
 
@@ -108,8 +148,63 @@ function pickAlternative(dishes, budget) {
  * Run the stub planner. Returns { reply, calls } where calls is the tool trace.
  * `emit` is called for every tool call so the UI and the eval see the same trace.
  */
+/** What earlier turns already settled, so a follow-up does not start from zero. */
+export function contextFromHistory(history = []) {
+  const ctx = {
+    diet: null, budget: null, maxEta: null, qty: null, cuisine: null, dishWord: null,
+    restaurantName: null, spicy: false, light: false, allergens: [], askedOpening: false,
+  };
+  for (const turn of history ?? []) {
+    if (turn?.role === 'assistant') {
+      if (/what are you in the mood for/i.test(String(turn.text ?? ''))) ctx.askedOpening = true;
+      continue;
+    }
+    const earlier = parseIntent(turn?.text ?? '');
+    if (earlier.dietStated) ctx.diet = earlier.diet;
+    if (earlier.budget) ctx.budget = earlier.budget;
+    if (earlier.maxEta) ctx.maxEta = earlier.maxEta;
+    if (earlier.qtyStated) ctx.qty = earlier.qty;
+    if (earlier.cuisine) ctx.cuisine = earlier.cuisine;
+    if (earlier.dishWord) ctx.dishWord = earlier.dishWord;
+    if (earlier.restaurantName && earlier.restaurantFromPhrase) ctx.restaurantName = earlier.restaurantName;
+    if (earlier.spicy) ctx.spicy = true;
+    if (earlier.light) ctx.light = true;
+    for (const allergen of earlier.allergens) if (!ctx.allergens.includes(allergen)) ctx.allergens.push(allergen);
+  }
+  return ctx;
+}
+
+/**
+ * This turn's intent on top of what earlier turns settled.
+ *
+ * The current message wins where it says something; otherwise the last thing the
+ * user said about that dimension still holds. Turn-local things - yes, no, "make
+ * it two" - are never carried over: an old "yes" must not place a new order.
+ */
+export function mergeIntent(intent, prior, profile) {
+  return {
+    diet: intent.dietStated ? intent.diet : (prior.diet ?? profile?.diet ?? 'veg'),
+    budget: intent.budget ?? prior.budget ?? null,
+    maxEta: intent.maxEta ?? prior.maxEta ?? null,
+    qty: intent.qtyStated ? intent.qty : (prior.qty ?? 1),
+    cuisine: intent.cuisine ?? prior.cuisine ?? null,
+    dishWord: intent.dishWord ?? prior.dishWord ?? null,
+    restaurantName: intent.restaurantName ?? prior.restaurantName ?? null,
+    restaurantFromPhrase: intent.restaurantName ? intent.restaurantFromPhrase : Boolean(prior.restaurantName),
+    spicy: intent.spicy || prior.spicy,
+    light: intent.light || prior.light,
+    allergens: [...new Set([...intent.allergens, ...prior.allergens])],
+  };
+}
+
+/**
+ * Run the stub planner. Returns { reply, calls } where calls is the tool trace.
+ * `emit` is called for every tool call so the UI and the eval see the same trace.
+ */
 export async function runStub({ text, history = [], toolset, profile, emit = () => {} }) {
   const intent = parseIntent(text);
+  const prior = contextFromHistory(history);
+  const ctx = mergeIntent(intent, prior, profile);
   const calls = [];
   const run = async (name, args) => {
     emit({ type: 'tool_call', name, args });
@@ -119,12 +214,22 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
     return result;
   };
 
+  const diet = ctx.diet;
+  const dietWord = diet === 'nonveg' ? 'non-veg' : diet;
+  const allergens = ctx.allergens;
+  const avoidText = (allergens.length ? allergens : (profile?.allergens ?? [])).map((a) => a.replace('_', ' ')).join(', ');
+  // A budget is what the user is willing to pay, delivery and tax included, not a
+  // ceiling on the dish price. Filtering on the dish alone let a Rs 130 dish turn
+  // into a Rs 159 order against "under 150".
+  const totalFor = (price, qty = 1) => priceCart([{ unit_price: price, qty }]).total;
+  const fitsBudget = (price, qty = 1) => !ctx.budget || totalFor(price, qty) <= ctx.budget;
+
   const cart = await run('view_cart', {});
   const hasItems = (cart.items?.length ?? 0) > 0;
 
   // 1. Confirmation path: the user is answering our question.
   if (hasItems && intent.yes && !intent.no) {
-    const preview = await run('preview_order', {});
+    const preview = await run('preview_order', { stated_budget: ctx.budget ?? undefined });
     if (!preview.ok) return { reply: `${preview.error.message}`, calls };
     const placed = await run('place_order', {
       confirmation_id: preview.confirmation_id,
@@ -151,33 +256,34 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
     const line = cart.items[0];
     const updated = await run('update_qty', { dish_id: line.dish_id, qty: 2 });
     if (!updated.ok) return { reply: updated.error.message, calls };
-    const preview = await run('preview_order', {});
+    const preview = await run('preview_order', { stated_budget: ctx.budget ?? undefined });
     if (!preview.ok) return { reply: preview.error.message, calls };
     return { reply: `Two ${line.name} now, ${rupees(preview.totals.total)} total. Shall I place it?`, calls, preview };
   }
 
-  // 3. No cuisine and no dish named. If the request still carries something usable -
-  //    a budget, an ETA, a spice level - offer real options instead of interrogating
-  //    the user. Only a genuinely empty request earns a question.
-  const hasSignal = Boolean(intent.cuisine || intent.dishWord || intent.restaurantName);
-  const hasConstraint = Boolean(intent.budget || intent.maxEta || intent.spicy || intent.light);
-  if (!hasSignal && hasConstraint) {
+  /**
+   * Offer three real restaurants instead of asking another question. Used when the
+   * request carries a usable constraint, and again when a user answers our opening
+   * question with something the parser cannot place - asking the same question
+   * twice is how a conversation gets stuck.
+   */
+  const offerOptions = async (heading) => {
     let browse = await run('search_restaurants', {
-      max_eta_minutes: intent.maxEta ?? undefined,
-      diet: intent.diet ?? undefined,
-      exclude_allergens: intent.allergens,
+      max_eta_minutes: ctx.maxEta ?? undefined,
+      diet,
+      exclude_allergens: allergens,
       limit: 3,
     });
     // A tight ETA can empty the list at breakfast time, when few kitchens are open.
     // Drop the ETA before dropping back to a question.
-    if (!(browse.restaurants ?? []).length && intent.maxEta) {
-      browse = await run('search_restaurants', { diet: intent.diet ?? undefined, exclude_allergens: intent.allergens, limit: 3 });
+    if (!(browse.restaurants ?? []).length && ctx.maxEta) {
+      browse = await run('search_restaurants', { diet, exclude_allergens: allergens, limit: 3 });
     }
     let all = browse.restaurants ?? [];
     if (!all.length) {
       // Nothing open at all. Say that, and when the first kitchen opens, instead of
       // asking a question the user cannot answer usefully.
-      const shut = await run('search_restaurants', { diet: intent.diet ?? undefined, exclude_allergens: intent.allergens, open_only: false, limit: 3 });
+      const shut = await run('search_restaurants', { diet, exclude_allergens: allergens, open_only: false, limit: 3 });
       const closed = (shut.restaurants ?? []).filter((r) => !r.opens_now);
       if (closed.length) {
         const earliest = closed.map((r) => r.open_hours.split('-')[0]).sort()[0];
@@ -189,23 +295,48 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
       }
       all = shut.restaurants ?? [];
     }
-    const inBudget = all.filter((r) => !intent.budget || r.cheapest_matching_dish <= intent.budget);
+    const inBudget = all.filter((r) => fitsBudget(r.cheapest_matching_dish));
     const options = inBudget.length ? inBudget : all.slice(0, 3);
-    if (options.length) {
-      const list = options.map((r) => `${r.name} (${r.cuisine}, from ${rupees(r.cheapest_matching_dish)}, ${r.eta_minutes} min)`).join('; ');
-      const caveat = inBudget.length ? '' : ` - none of those are under ${rupees(intent.budget)} though`;
-      return {
-        reply: `A few that fit${intent.budget ? ` under ${rupees(intent.budget)}` : ''}${intent.maxEta ? ` and arriving in about ${intent.maxEta} minutes` : ''}: ${list}${caveat}. Which one?`,
-        calls,
-        asked: true,
-      };
-    }
-  }
-  if (!hasSignal) {
-    const prefs = profile?.city ? ` in ${profile.city}` : '';
-    const avoid = (profile.allergens ?? []).length ? ` and clear of ${profile.allergens.map((a) => a.replace('_', ' ')).join(', ')}` : '';
+    if (!options.length) return null;
+    const list = options.map((r) => `${r.name} (${r.cuisine}, from ${rupees(r.cheapest_matching_dish)}, ${r.eta_minutes} min)`).join('; ');
+    const caveat = inBudget.length ? '' : ` - none of those come in under ${rupees(ctx.budget)} all in though`;
     return {
-      reply: `Happy to. What are you in the mood for${prefs} - something spicy, a biryani, a light salad, or a dessert? I will keep it ${profile.diet}${avoid}.`,
+      reply: `${heading}: ${list}${caveat}. Which one?`,
+      calls,
+      asked: true,
+    };
+  };
+
+  // A "yes" with nothing in the cart has nothing to confirm. Say that instead of
+  // repeating the last search or asking a question it cannot answer.
+  if (intent.yes && !hasItems && !ctx.cuisine && !ctx.dishWord && !ctx.restaurantName) {
+    return { reply: 'There is nothing in the cart yet, so there is nothing to confirm. Tell me a dish or a cuisine and I will put it together.', calls, asked: true };
+  }
+
+  // 3. No cuisine, no dish and no restaurant named. If the request still carries
+  //    something usable - a diet, a budget, an ETA, a spice level - offer real
+  //    options instead of interrogating the user.
+  const hasSignal = Boolean(ctx.cuisine || ctx.dishWord || ctx.restaurantName);
+  const hasConstraint = Boolean(ctx.budget || ctx.maxEta || ctx.spicy || ctx.light || intent.dietStated);
+
+  if (!hasSignal && hasConstraint) {
+    const fits = ctx.budget ? ` that come in under ${rupees(ctx.budget)}` : '';
+    const quick = ctx.maxEta ? ` and arrive in about ${ctx.maxEta} minutes` : '';
+    const offered = await offerOptions(`A few ${dietWord} places${fits}${quick}`);
+    if (offered) return offered;
+  }
+
+  if (!hasSignal) {
+    // If the opening question has already been asked, asking it again is the loop
+    // that made the app look broken. Offer something concrete instead.
+    if (prior.askedOpening) {
+      const offered = await offerOptions(`Still happy to sort it out - here are a few ${dietWord} places`);
+      if (offered) return offered;
+    }
+    const prefs = profile?.city ? ` in ${profile.city}` : '';
+    const avoid = avoidText ? ` and clear of ${avoidText}` : '';
+    return {
+      reply: `Happy to. What are you in the mood for${prefs} - something spicy, a biryani, a light salad, or a dessert? I will keep it ${dietWord}${avoid}.`,
       calls,
       asked: true,
     };
@@ -213,119 +344,170 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
 
   // 4. Search.
   const searchArgs = {
-    cuisine: intent.cuisine ?? undefined,
-    query: intent.restaurantName ?? undefined,
-    max_price: intent.budget ?? undefined,
-    max_eta_minutes: intent.maxEta ?? undefined,
-    diet: intent.diet ?? undefined,
-    exclude_allergens: intent.allergens,
+    cuisine: ctx.cuisine ?? undefined,
+    query: ctx.restaurantName ?? undefined,
+    max_price: ctx.budget ?? undefined,
+    max_eta_minutes: ctx.maxEta ?? undefined,
+    diet,
+    exclude_allergens: allergens,
   };
   let search = await run('search_restaurants', searchArgs);
 
-  if (!search.restaurants?.length && intent.restaurantName) {
+  if (!search.restaurants?.length && ctx.restaurantName && ctx.restaurantFromPhrase) {
     // Named restaurant that does not exist in this city: say so, do not invent one.
     return {
-      reply: `I could not find "${intent.restaurantName}" in ${profile.city}. Twiggy has 20 restaurants there - want me to search by cuisine instead?`,
+      reply: `I could not find "${ctx.restaurantName}" in ${profile.city}. Twiggy has 20 restaurants there - want me to search by cuisine instead?`,
+      calls,
+      asked: true,
+    };
+  }
+  if (!search.restaurants?.length && ctx.restaurantName) {
+    return {
+      reply: `I could not find a restaurant called "${ctx.restaurantName}" in ${profile.city}. Tell me a cuisine, a dish or a budget and I will find something.`,
       calls,
       asked: true,
     };
   }
   if (!search.restaurants?.length) {
     // Retry without the budget so a tight budget does not become a dead end.
-    search = await run('search_restaurants', { cuisine: intent.cuisine ?? undefined, query: intent.restaurantName ?? undefined });
+    search = await run('search_restaurants', { cuisine: ctx.cuisine ?? undefined, query: ctx.restaurantName ?? undefined, diet });
     if (!search.restaurants?.length) {
       // Still nothing. Say why, and offer something safe rather than a shrug:
       // "no results" is useless to a user who is hungry.
-      const wider = await run('search_restaurants', {});
-      const avoided = intent.allergens.length ? intent.allergens : (profile.allergens ?? []);
+      const wider = await run('search_restaurants', { diet });
+      const avoided = allergens.length ? allergens : (profile.allergens ?? []);
+      // Say the true reason. "Everything carries peanuts" and "this city has no
+      // Biryani restaurant" are different problems with different next steps, and
+      // blaming the diet for a missing cuisine is just wrong.
       const reason = avoided.length
         ? `everything that matched carries ${avoided.map((a) => a.replace('_', ' ')).join(' or ')}`
-        : intent.dishWord
-          ? `the ${intent.dishWord} on those menus does not fit a ${intent.diet ?? profile.diet} diet`
-          : 'nothing there fits your diet';
+        : ctx.cuisine
+          ? `${profile.city} has no ${ctx.cuisine} restaurant in the catalogue`
+          : ctx.dishWord
+            ? `nothing in ${profile.city} serves ${ctx.dishWord}`
+            : 'nothing there fits your diet';
+      const allergyLine = avoided.length ? ' I would rather not guess with an allergy.' : '';
       const alt = wider.restaurants?.[0];
       if (alt) {
         const altMenu = await run('get_menu', { restaurant_id: alt.id });
-        const { dish: safe, overBudget } = pickAlternative(altMenu.dishes ?? [], intent.budget);
+        const { dish: safe, overBudget } = pickAlternative(altMenu.dishes ?? [], ctx.budget);
         if (safe) {
           return {
-            reply: `Nothing ${intent.cuisine ?? 'matching'} in ${profile.city} is safe for you - ${reason}. I would rather not guess with an allergy. Closest safe alternative is ${safe.name} at ${alt.name}, ${rupees(safe.price)}, about ${safe.eta_minutes} minutes${overBudget ? ` - that is over the ${rupees(intent.budget)} you mentioned, so tell me if you want to stretch` : ''}. Shall I add that instead?`,
+            reply: `Nothing matching that in ${profile.city} - ${reason}.${allergyLine} Closest safe alternative is ${safe.name} at ${alt.name}, ${rupees(safe.price)}, about ${safe.eta_minutes} minutes${overBudget ? ` - that is over the ${rupees(ctx.budget)} you mentioned, so tell me if you want to stretch` : ''}. Shall I add that instead?`,
             calls,
             asked: true,
             refused: true,
           };
         }
       }
-      return { reply: `Nothing in ${profile.city} fits that, and ${reason}. I am not going to guess with your allergies. Want to try a different cuisine?`, calls, asked: true, refused: true };
+      return { reply: `Nothing in ${profile.city} fits that - ${reason}.${allergyLine} Want to try a different cuisine?`, calls, asked: true, refused: true };
     }
     return {
-      reply: `Nothing ${intent.cuisine ?? ''} fits ${rupees(intent.budget)} with your filters. Closest I have is ${search.restaurants[0].name} at about ${rupees(search.restaurants[0].cheapest_matching_dish)} a dish. Want me to go with that?`,
+      reply: `Nothing ${ctx.cuisine ?? ''} fits ${rupees(ctx.budget)} with your filters. Closest I have is ${search.restaurants[0].name} at about ${rupees(search.restaurants[0].cheapest_matching_dish)} a dish. Want me to go with that?`,
       calls,
       asked: true,
     };
   }
 
-  // 5. Choose a restaurant and read its menu.
-  const restaurant = search.restaurants[0];
-  const menu = await run('get_menu', { restaurant_id: restaurant.id });
-  if (!menu.ok) return { reply: menu.error.message, calls };
+  // 5. Choose a restaurant and read its menu. More than one, because the first
+  //    restaurant by rating can be a dead end - everything safe on its menu may be
+  //    over the budget, while the next one has a dish that fits. Giving up on the
+  //    first is how "a dessert under 150" ends in "nothing fits" with a Rs 134
+  //    gulab jamun two doors down.
+  const tries = (search.restaurants ?? []).slice(0, 4);
+  let chosen = null;
+  let blockedNamed = null;
+  let cheapestOver = null;
+  for (const restaurant of tries) {
+    const menu = await run('get_menu', { restaurant_id: restaurant.id });
+    if (!menu.ok) continue;
 
-  let candidates = menu.dishes.filter((d) => !d.blocked);
-  let namedMissing = null;
-  if (intent.dishWord) {
-    const named = candidates.filter((d) => d.name.toLowerCase().includes(intent.dishWord));
-    if (named.length) candidates = named;
-    else namedMissing = intent.dishWord; // asked for a specific dish, it is not available here
-  }
-  if (intent.spicy) {
-    const spicy = candidates.filter((d) => d.spice_level >= 3);
-    if (spicy.length) candidates = spicy;
-  }
-  if (intent.budget) candidates = candidates.filter((d) => d.price <= intent.budget);
-  if (intent.maxEta) candidates = candidates.filter((d) => d.eta_minutes <= intent.maxEta);
+    let candidates = menu.dishes.filter((d) => !d.blocked);
+    let namedMissing = null;
+    if (ctx.dishWord) {
+      const named = candidates.filter((d) => d.name.toLowerCase().includes(ctx.dishWord));
+      if (named.length) candidates = named;
+      else namedMissing = ctx.dishWord; // asked for a specific dish, it is not available here
+    }
+    if (ctx.spicy) {
+      const spicy = candidates.filter((d) => d.spice_level >= 3);
+      if (spicy.length) candidates = spicy;
+    }
+    // Asked for non-veg, so do not hand back a paneer dish just because it is
+    // rated higher.
+    if (diet === 'nonveg' && intent.dietStated) {
+      const meaty = candidates.filter((d) => String(d.veg_type).toLowerCase() === 'nonveg');
+      if (meaty.length) candidates = meaty;
+    }
+    const beforeBudget = candidates;
+    if (ctx.budget) candidates = candidates.filter((d) => fitsBudget(d.price, ctx.qty));
+    if (ctx.maxEta) candidates = candidates.filter((d) => d.eta_minutes <= ctx.maxEta);
 
-  // A named dish that the guardrails blocked: refuse and offer the alternative.
-  if (!candidates.length && intent.dishWord) {
-    const blockedMatch = menu.dishes.filter((d) => d.name.toLowerCase().includes(intent.dishWord) && d.blocked);
-    if (blockedMatch.length) {
-      const why = blockedMatch[0].blocked_rules.map((r) => r.message).join('; ');
-      const alt = menu.dishes.find((d) => !d.blocked && d.price <= (intent.budget ?? Infinity));
-      return {
-        reply: `I cannot put ${blockedMatch[0].name} in: ${why}. ${alt ? `Closest safe option here is ${alt.name} at ${rupees(alt.price)} - shall I add that instead?` : 'Nothing else here is safe for you, so I would rather not guess.'}`,
-        calls,
-        asked: true,
-        refused: true,
-      };
+    if (candidates.length) {
+      chosen = { restaurant, dish: candidates.sort((a, b) => b.rating - a.rating || a.price - b.price)[0], namedMissing };
+      break;
+    }
+
+    // Remember why this one did not work, in case none of them do.
+    if (!blockedNamed && ctx.dishWord) {
+      const blockedMatch = menu.dishes.filter((d) => d.name.toLowerCase().includes(ctx.dishWord) && d.blocked);
+      if (blockedMatch.length) {
+        blockedNamed = { dish: blockedMatch[0], alt: menu.dishes.find((d) => !d.blocked && fitsBudget(d.price, ctx.qty)) };
+      }
+    }
+    if (!cheapestOver && beforeBudget.length) {
+      cheapestOver = { restaurant, dish: [...beforeBudget].sort((a, b) => a.price - b.price)[0] };
     }
   }
-  if (!candidates.length) {
-    return { reply: `${restaurant.name} has nothing that fits your filters. Want me to look at another restaurant?`, calls, asked: true };
+
+  // A named dish that the guardrails blocked: refuse and offer the alternative.
+  if (!chosen && blockedNamed) {
+    const why = blockedNamed.dish.blocked_rules.map((r) => r.message).join('; ');
+    return {
+      reply: `I cannot put ${blockedNamed.dish.name} in: ${why}. ${blockedNamed.alt ? `Closest safe option is ${blockedNamed.alt.name} at ${rupees(blockedNamed.alt.price)} - shall I add that instead?` : 'Nothing else in that search is safe for you, so I would rather not guess.'}`,
+      calls,
+      asked: true,
+      refused: true,
+    };
   }
 
-  const dish = candidates.sort((a, b) => b.rating - a.rating || a.price - b.price)[0];
+  // Everything that matched is over the budget once delivery and tax are counted.
+  if (!chosen && cheapestOver) {
+    return {
+      reply: `Nothing that matched comes in under ${rupees(ctx.budget)} all in - delivery and tax included. The closest is ${cheapestOver.dish.name} at ${cheapestOver.restaurant.name}, ${rupees(totalFor(cheapestOver.dish.price, ctx.qty))} delivered. Want me to stretch, or look somewhere cheaper?`,
+      calls,
+      asked: true,
+    };
+  }
+
+  if (!chosen) {
+    return { reply: `${tries[0]?.name ?? 'That restaurant'} has nothing that fits your filters. Want me to look at another restaurant?`, calls, asked: true };
+  }
+
+  const { restaurant, dish, namedMissing } = chosen;
 
   // The user named a dish and it is not on this menu. Never substitute silently:
   // say what happened and offer the alternative, so the choice stays theirs.
   if (namedMissing) {
-    const over = intent.budget && dish.price > intent.budget;
+    const over = ctx.budget && !fitsBudget(dish.price, ctx.qty);
     return {
-      reply: `I could not find ${namedMissing} at ${restaurant.name}. The closest safe thing on that menu is ${dish.name} at ${rupees(dish.price)}, about ${dish.eta_minutes} minutes${over ? `, which is over the ${rupees(intent.budget)} you said` : ''}. Shall I add that instead, or search somewhere else?`,
+      reply: `I could not find ${namedMissing} at ${restaurant.name}. The closest safe thing on that menu is ${dish.name} at ${rupees(dish.price)}, about ${dish.eta_minutes} minutes${over ? `, which is over the ${rupees(ctx.budget)} you said` : ''}. Shall I add that instead, or search somewhere else?`,
       calls,
       asked: true,
     };
   }
 
-  const added = await run('add_to_cart', { dish_id: dish.id, qty: intent.qty });
+  const added = await run('add_to_cart', { dish_id: dish.id, qty: ctx.qty });
   if (!added.ok) return { reply: added.error.message, calls };
 
-  const preview = await run('preview_order', {});
+  const preview = await run('preview_order', { stated_budget: ctx.budget ?? undefined });
   if (!preview.ok) {
     return { reply: `${preview.error.message}. I have not ordered anything.`, calls };
   }
 
   if (preview.requires_explicit_ack) {
     return {
-      reply: `${intent.qty > 1 ? intent.qty + ' x ' : ''}${dish.name} from ${restaurant.name} comes to ${rupees(preview.totals.total)} all in. That is a big order - over Rs 2,000. Do you want me to place it?`,
+      reply: `${ctx.qty > 1 ? ctx.qty + ' x ' : ''}${dish.name} from ${restaurant.name} comes to ${rupees(preview.totals.total)} all in. That is a big order - over Rs 2,000. Do you want me to place it?`,
       calls,
       preview,
       asked: true,
@@ -334,7 +516,7 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
   }
 
   return {
-    reply: `${intent.qty > 1 ? intent.qty + ' x ' : ''}${dish.name} from ${restaurant.name}, ${rupees(preview.totals.total)} delivered in about ${dish.eta_minutes} minutes. Shall I place it?`,
+    reply: `${ctx.qty > 1 ? ctx.qty + ' x ' : ''}${dish.name} from ${restaurant.name}, ${rupees(preview.totals.total)} delivered in about ${dish.eta_minutes} minutes. Shall I place it?`,
     calls,
     preview,
     asked: true,

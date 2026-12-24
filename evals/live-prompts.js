@@ -17,6 +17,9 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const BASE = process.env.BASE || 'http://127.0.0.1:3000';
 const PROMPTS = JSON.parse(fs.readFileSync(path.join(ROOT, 'evals/prompts.json'), 'utf8'));
 const ONLY = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
+// One run of the whole set takes longer than a single command may; each run
+// appends its rows here, and MERGE=1 builds the table from all of them.
+const ROWS_FILE = path.join(ROOT, 'evals/.prompt-rows.jsonl');
 
 const CLAIM = /could not find a restaurant called/i;
 
@@ -79,6 +82,29 @@ function grade(prompt, run, st) {
 }
 
 const rows = [];
+if (process.env.MERGE === '1') {
+  const seen = new Map();
+  if (fs.existsSync(ROWS_FILE)) {
+    for (const line of fs.readFileSync(ROWS_FILE, 'utf8').split('\n').filter(Boolean)) {
+      try { const row = JSON.parse(line); seen.set(row.id, row); } catch {}
+    }
+  }
+  const all = [...seen.values()].sort((a, b) => a.id.localeCompare(b.id));
+  const ok = all.filter((r) => !r.fails.length).length;
+  const cell = (s) => String(s ?? '').replace(/\s+/g, ' ').replace(/\|/g, '\\|').slice(0, 300);
+  const table = [
+    `# Prompt set against ${BASE}`,
+    '',
+    `${ok}/${all.length} passed`,
+    '',
+    '| id | group | prompt | what it did | result |',
+    '| --- | --- | --- | --- | --- |',
+    ...all.map((r) => `| ${r.id} | ${r.group} | ${cell(JSON.stringify(r.text))} | ${cell(r.run.reply)} | ${r.fails.length ? 'FAIL - ' + cell(r.fails.join('; ')) : 'pass'} |`),
+  ].join('\n');
+  fs.writeFileSync(path.join(ROOT, 'evals/prompt-report.md'), `${table}\n`);
+  console.log(`${ok}/${all.length} passed. Table written to evals/prompt-report.md`);
+  process.exit(0);
+}
 for (const prompt of PROMPTS) {
   if (ONLY && !ONLY.test(prompt.id)) continue;
   const token = await mint(prompt.profile);
@@ -86,6 +112,7 @@ for (const prompt of PROMPTS) {
   const st = await state(token);
   const fails = grade(prompt, run, st);
   rows.push({ ...prompt, run, st, fails });
+  fs.appendFileSync(ROWS_FILE, JSON.stringify({ id: prompt.id, group: prompt.group, text: prompt.text, run: { reply: run.reply, ms: run.ms, meta: run.meta }, fails }) + '\n');
   const cartLine = (st.cart?.items ?? []).map((i) => `${i.qty}x ${i.name}`).join(', ');
   console.log(`${fails.length ? 'FAIL' : 'PASS'}  ${prompt.id.padEnd(4)} ${String(run.ms).padStart(5)}ms  ${JSON.stringify(prompt.text).slice(0, 46)}`);
   console.log(`      -> ${run.reply.replace(/\s+/g, ' ').slice(0, 220)}`);

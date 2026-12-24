@@ -156,7 +156,7 @@ async function callGemini({ messages, tools, temperature }) {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(Number(process.env.LLM_TIMEOUT_MS || 20000)),
+    signal: AbortSignal.timeout(Number(process.env.LLM_TIMEOUT_MS || 30000)),
   });
   if (!res.ok) throw new Error(`gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const json = await res.json();
@@ -191,7 +191,7 @@ async function callOpenAiCompatible({ messages, tools, temperature }, { baseUrl,
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(Number(process.env.LLM_TIMEOUT_MS || 20000)),
+    signal: AbortSignal.timeout(Number(process.env.LLM_TIMEOUT_MS || 30000)),
   });
   if (!res.ok) throw new Error(`${baseUrl} ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const json = await res.json();

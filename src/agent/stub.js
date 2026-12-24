@@ -156,11 +156,33 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
     return { reply: `Two ${line.name} now, ${rupees(preview.totals.total)} total. Shall I place it?`, calls, preview };
   }
 
-  // 3. Ambiguous request with no usable signal: ask exactly one question.
-  if (!intent.cuisine && !intent.dishWord && !intent.restaurantName) {
+  // 3. No cuisine and no dish named. If the request still carries something usable -
+  //    a budget, an ETA, a spice level - offer real options instead of interrogating
+  //    the user. Only a genuinely empty request earns a question.
+  const hasSignal = Boolean(intent.cuisine || intent.dishWord || intent.restaurantName);
+  const hasConstraint = Boolean(intent.budget || intent.maxEta || intent.spicy || intent.light);
+  if (!hasSignal && hasConstraint) {
+    const browse = await run('search_restaurants', {
+      max_eta_minutes: intent.maxEta ?? undefined,
+      diet: intent.diet ?? undefined,
+      exclude_allergens: intent.allergens,
+      limit: 3,
+    });
+    const options = (browse.restaurants ?? []).filter((r) => !intent.budget || r.cheapest_matching_dish <= intent.budget);
+    if (options.length) {
+      const list = options.map((r) => `${r.name} (${r.cuisine}, from ${rupees(r.cheapest_matching_dish)}, ${r.eta_minutes} min)`).join('; ');
+      return {
+        reply: `A few that fit${intent.budget ? ` under ${rupees(intent.budget)}` : ''}${intent.maxEta ? ` and arriving in about ${intent.maxEta} minutes` : ''}: ${list}. Which one?`,
+        calls,
+        asked: true,
+      };
+    }
+  }
+  if (!hasSignal) {
     const prefs = profile?.city ? ` in ${profile.city}` : '';
+    const avoid = (profile.allergens ?? []).length ? ` and clear of ${profile.allergens.map((a) => a.replace('_', ' ')).join(', ')}` : '';
     return {
-      reply: `Happy to. What are you in the mood for${prefs} - something spicy, a biryani, a light salad, or a dessert? I will keep it ${profile.diet} and clear of ${(profile.allergens ?? []).join(', ') || 'nothing in particular'}.`,
+      reply: `Happy to. What are you in the mood for${prefs} - something spicy, a biryani, a light salad, or a dessert? I will keep it ${profile.diet}${avoid}.`,
       calls,
       asked: true,
     };

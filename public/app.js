@@ -59,7 +59,8 @@ async function showApp() {
 function greet() {
   const hour = new Date().getHours();
   const when = hour < 11 ? 'breakfast' : hour < 16 ? 'lunch' : hour < 19 ? 'an evening snack' : 'dinner';
-  addMessage('assistant', `Hi ${profile.name ? profile.name.split(' ')[0] : 'there'}. It's ${when} in ${profile.city}. Tell me what you feel like — I'll keep it ${profile.diet}${profile.allergens.length ? ` and clear of ${profile.allergens.join(', ')}` : ''}.`);
+  const avoid = profile.allergens.length ? ` and clear of ${profile.allergens.map((a) => a.replace('_', ' ')).join(', ')}` : '';
+  addMessage('assistant', `Hi ${profile.name ? profile.name.split(' ')[0] : 'there'}. It's ${when} in ${profile.city}. Tell me what you feel like - I'll keep it ${profile.diet}${avoid}.`);
 }
 
 async function refreshProfile() {

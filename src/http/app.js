@@ -291,7 +291,9 @@ export function createApp() {
   /* --------------------------------------------------------------- static --- */
 
   const publicDir = path.resolve(import.meta.dirname, '../../public');
-  app.use(express.static(publicDir, { extensions: ['html'], maxAge: isProd ? '1h' : 0 }));
+  // No long cache on the assets: the deploy window is five weeks and a stale
+  // stylesheet after a deploy is a bug that looks like a design failure.
+  app.use(express.static(publicDir, { extensions: ['html'], maxAge: 0, etag: true }));
   app.get('*splat', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path === '/mcp') return next();
     res.sendFile(path.join(publicDir, 'index.html'));

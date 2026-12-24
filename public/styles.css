@@ -165,11 +165,18 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 @media (max-width: 900px) {
   body { font-size: 15px; }
   .app { height: auto; min-height: 100dvh; }
-  .topbar { flex-wrap: wrap; gap: 8px 10px; padding: 10px 12px; }
+  .topbar {
+    display: grid; grid-template-columns: 1fr auto;
+    grid-template-areas: "brand actions" "chips chips";
+    gap: 8px 10px; padding: 10px 12px;
+  }
+  .topbar .brand { grid-area: brand; }
+  .topbar .chips { grid-area: chips; min-width: 0; overflow-x: auto; flex-wrap: nowrap; }
+  .topbar .top-actions { grid-area: actions; margin-left: 0; }
   .brand { font-size: 16px; }
   .top-actions { margin-left: auto; gap: 6px; }
   .ghost { padding: 6px 10px; font-size: 13px; }
-  .chips { order: 3; width: 100%; gap: 5px; }
+  .chips { gap: 5px; }
   .chip { font-size: 11.5px; padding: 2px 8px; }
 
   .layout { display: flex; flex-direction: column; }

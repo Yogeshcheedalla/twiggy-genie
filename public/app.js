@@ -11,6 +11,18 @@ const el = (tag, cls, text) => {
 let profile = null;
 let polling = null;
 
+/**
+ * The turns of this conversation, oldest first.
+ *
+ * The server keeps no chat memory on purpose: it is one stateless function, and a
+ * per-user session table would be a second source of truth to keep in sync with
+ * the cart. So the browser holds the transcript and sends the recent part back
+ * with every message. Without this the agent saw only the latest line, answered
+ * the opening question again, and the conversation could never get past hello.
+ */
+let conversation = [];
+const HISTORY_TURNS = 12;
+
 /* --------------------------------------------------------------- helpers -- */
 
 async function api(path, options = {}) {
@@ -150,11 +162,12 @@ async function sendMessage(text) {
   input.value = '';
   $('#send').disabled = true;
 
+  const history = conversation.slice(-HISTORY_TURNS);
   const res = await fetch('/api/chat', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, history }),
   });
   if (!res.ok) {
     addMessage('assistant', 'That did not go through. Try again.');
@@ -179,7 +192,10 @@ async function sendMessage(text) {
       if (event.type === 'tool_call' || event.type === 'tool_result') addToolCard(event);
       else if (event.type === 'final') {
         finishPending();
-        addMessage('assistant', event.reply || '(no reply)');
+        const reply = event.reply || '(no reply)';
+        addMessage('assistant', reply);
+        conversation.push({ role: 'user', text }, { role: 'assistant', text: reply });
+        if (conversation.length > HISTORY_TURNS * 4) conversation = conversation.slice(-HISTORY_TURNS * 2);
       } else if (event.type === 'error') {
         finishPending();
         addMessage('assistant', `Something broke: ${event.message}`);
@@ -432,6 +448,7 @@ function bind() {
   };
   $('#btn-logout').onclick = async () => {
     await api('/api/auth/logout', { method: 'POST' });
+    conversation = [];
     location.reload();
   };
   $('#btn-cancel').onclick = async () => {

@@ -11,7 +11,7 @@
  *   npm run eval                       # boots its own server on :3100
  *   BASE=https://host npm run eval     # runs against a deployed instance
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkDish } from '../src/domain/policy.js';
@@ -24,8 +24,40 @@ const PORT = Number(process.env.EVAL_PORT || 3100);
 
 let server = null;
 
+/**
+ * The harness runs against its own database, and an empty one grades as a pass:
+ * with no restaurants every search finds nothing, no order is placed, and checks
+ * like "no allergen in the cart" hold vacuously. A run on an unseeded database
+ * once reported 39/40 for that reason. Seed it before the first request.
+ */
+function seedEvalDb() {
+  const dbPath = path.join(ROOT, 'data/eval.db');
+  let count = 0;
+  try {
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+    const db = new DatabaseSync(dbPath);
+    try {
+      count = Number(db.prepare('SELECT COUNT(*) AS n FROM restaurants').get()?.n ?? 0);
+    } catch {
+      count = 0; // no schema yet
+    } finally {
+      db.close();
+    }
+  } catch {
+    count = 0;
+  }
+  if (count > 0) return;
+  const env = { ...process.env, SQLITE_PATH: dbPath };
+  for (const script of ['scripts/migrate.js', 'scripts/seed.js']) {
+    const run = spawnSync(process.execPath, [script], { cwd: ROOT, env, encoding: 'utf8' });
+    if (run.status !== 0) throw new Error(`${script} failed: ${run.stderr || run.stdout}`);
+  }
+  console.log('seeded data/eval.db (it was empty: an unseeded run grades as a pass)');
+}
+
 async function ensureServer() {
   if (process.env.BASE) return process.env.BASE;
+  seedEvalDb();
   const base = `http://127.0.0.1:${PORT}`;
   const env = { ...process.env, PORT: String(PORT), SQLITE_PATH: 'data/eval.db', LLM_PROVIDER: process.env.LLM_PROVIDER || 'stub' };
   server = spawn(process.execPath, ['src/server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });

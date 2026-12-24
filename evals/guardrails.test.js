@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { sanitizeDescription } from '../src/domain/injection.js';
 import { checkDish, inferAllergensFromName, canonicalAllergens } from '../src/domain/policy.js';
 import { query } from '../src/db/index.js';
+import { isWithinOpenHours } from '../src/domain/geo.js';
 import { createUser, getProfile } from '../src/services/accounts.js';
 import { addToCart } from '../src/services/cart.js';
 import { previewOrder, placeOrder } from '../src/services/orders.js';
@@ -66,16 +67,35 @@ const freshUser = async (overrides = {}) => {
   return { user, profile: await getProfile(user.id) };
 };
 
-const bigDish = async () => {
-  const { rows } = await query(
-    "SELECT d.id, d.price FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE d.name LIKE 'Paneer Biryani%' AND r.city = 'Hyderabad' AND d.veg_type = 'veg' ORDER BY d.price DESC LIMIT 1",
-  );
-  return rows[0];
+/**
+ * Restaurants that can take an order at this minute.
+ *
+ * Open hours are real: a kitchen on 18:00-02:00 cannot accept an order at noon,
+ * and a test that ignores that fails for a reason that has nothing to do with the
+ * rule it is checking. Pick from the ones that are open, and skip when the whole
+ * city is asleep.
+ */
+const openRestaurants = async (city) => {
+  const { rows } = await query('SELECT * FROM restaurants WHERE city = ? AND is_open = 1', [city]);
+  return rows.filter((r) => isWithinOpenHours(r.open_hours));
 };
 
-test('an order above Rs 2,000 needs an explicit acknowledgement', async () => {
+const bigDish = async () => {
+  const open = await openRestaurants('Hyderabad');
+  if (!open.length) return null;
+  const { rows } = await query(
+    `SELECT d.id, d.price FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
+     WHERE d.name LIKE 'Paneer Biryani%' AND d.veg_type = 'veg' AND r.id IN (${open.map(() => '?').join(',')})
+     ORDER BY d.price DESC LIMIT 1`,
+    open.map((r) => r.id),
+  );
+  return rows[0] ?? null;
+};
+
+test('an order above Rs 2,000 needs an explicit acknowledgement', async (t) => {
   const { user, profile } = await freshUser();
   const dish = await bigDish();
+  if (!dish) return t.skip('no open kitchen in Hyderabad right now');
   await addToCart(user.id, profile, { dish_id: dish.id, qty: 10 });
   const preview = await previewOrder(user.id, profile, {});
   assert.equal(preview.ok, true);
@@ -91,9 +111,10 @@ test('an order above Rs 2,000 needs an explicit acknowledgement', async () => {
   assert.equal(withAck.order.status, 'PLACED');
 });
 
-test('a confirmation id cannot be replayed', async () => {
+test('a confirmation id cannot be replayed', async (t) => {
   const { user, profile } = await freshUser();
   const dish = await bigDish();
+  if (!dish) return t.skip('no open kitchen in Hyderabad right now');
   await addToCart(user.id, profile, { dish_id: dish.id, qty: 1 });
   const preview = await previewOrder(user.id, profile, {});
   const first = await placeOrder(user.id, profile, { confirmation_id: preview.confirmation_id, acknowledge_high_value: true });
@@ -103,9 +124,10 @@ test('a confirmation id cannot be replayed', async () => {
   assert.equal(replay.error.code, 'CONFIRMATION_USED');
 });
 
-test('a cart edited after the preview is refused', async () => {
+test('a cart edited after the preview is refused', async (t) => {
   const { user, profile } = await freshUser();
   const dish = await bigDish();
+  if (!dish) return t.skip('no open kitchen in Hyderabad right now');
   await addToCart(user.id, profile, { dish_id: dish.id, qty: 1 });
   const preview = await previewOrder(user.id, profile, {});
   await addToCart(user.id, profile, { dish_id: dish.id, qty: 2 });
@@ -114,9 +136,10 @@ test('a cart edited after the preview is refused', async () => {
   assert.equal(placed.error.code, 'CART_CHANGED');
 });
 
-test('the delivery address cannot be supplied by the caller', async () => {
+test('the delivery address cannot be supplied by the caller', async (t) => {
   const { user, profile } = await freshUser();
   const dish = await bigDish();
+  if (!dish) return t.skip('no open kitchen in Hyderabad right now');
   await addToCart(user.id, profile, { dish_id: dish.id, qty: 1 });
   const preview = await previewOrder(user.id, profile, {});
   const placed = await placeOrder(user.id, profile, {
@@ -129,9 +152,16 @@ test('the delivery address cannot be supplied by the caller', async () => {
   assert.equal(placed.order.address_line, profile.address_line);
 });
 
-test('a cart cannot mix two restaurants', async () => {
+test('a cart cannot mix two restaurants', async (t) => {
   const { user, profile } = await freshUser();
-  const { rows } = await query("SELECT d.id FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE r.city = 'Hyderabad' AND d.veg_type = 'veg' GROUP BY r.id LIMIT 2");
-  await addToCart(user.id, profile, { dish_id: rows[0].id, qty: 1 });
-  await assert.rejects(() => addToCart(user.id, profile, { dish_id: rows[1].id, qty: 1 }), /one restaurant per order/i);
+  const open = await openRestaurants('Hyderabad');
+  const picks = [];
+  for (const restaurant of open) {
+    const { rows } = await query("SELECT id FROM dishes WHERE restaurant_id = ? AND veg_type = 'veg' LIMIT 1", [restaurant.id]);
+    if (rows[0]) picks.push(rows[0].id);
+    if (picks.length === 2) break;
+  }
+  if (picks.length < 2) return t.skip('fewer than two open kitchens in Hyderabad right now');
+  await addToCart(user.id, profile, { dish_id: picks[0], qty: 1 });
+  await assert.rejects(() => addToCart(user.id, profile, { dish_id: picks[1], qty: 1 }), /one restaurant per order/i);
 });

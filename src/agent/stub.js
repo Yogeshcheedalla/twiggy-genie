@@ -125,9 +125,13 @@ export function parseIntent(text) {
   const minMatch = t.match(/(?:above|over|more than|at least|min(?:imum)?(?: of)?|greater than|starting (?:at|from))\s*(?:rs\.?|₹|inr)?\s*(\d{2,5})/i);
   const etaMatch = t.match(/(?:arrives?|delivered|delivery)?\s*(?:in|within)\s*(\d{2,3})\s*(?:min|minutes)/i);
   const UNIT = /^(min|mins|minute|minutes|rs|rupee|rupees|inr|km|kmph|hour|hours|pm|am)$/i;
+  // A quantity is a small count. The number in "Sweet Corner 85" is part of the
+  // name, and reading it as a quantity is what made the cart refuse with
+  // INVALID_QTY on a question that was not an order at all.
   let qtyMatch = null;
   for (const m of t.matchAll(/\b(\d{1,2})\s+(?:x\s+)?([a-z]+)/gi)) {
-    if (!UNIT.test(m[2])) { qtyMatch = m; break; }
+    const n = Number(m[1]);
+    if (n >= 1 && n <= 20 && !UNIT.test(m[2])) { qtyMatch = m; break; }
   }
   const forTwo = /\bfor two\b|\bfor 2\b/i.test(t);
   const makeItTwo = /\bmake it (two|2)\b/i.test(t);
@@ -351,7 +355,9 @@ export function mergeIntent(intent, prior, profile) {
     budgetMin: intent.budgetMin ?? prior.budgetMin ?? null,
     meal: intent.meal ?? prior.meal ?? null,
     maxEta: intent.maxEta ?? prior.maxEta ?? null,
-    qty: intent.qtyStated ? intent.qty : (prior.qty ?? 1),
+    // A quantity carried over from an earlier turn is clamped the same way: an
+    // out-of-range count must never reach the cart from context either.
+    qty: intent.qtyStated ? intent.qty : Math.min(20, Math.max(1, Number(prior.qty ?? 1) || 1)),
     cuisine: intent.cuisine ?? prior.cuisine ?? null,
     dishWord: intent.dishWord ?? prior.dishWord ?? null,
     restaurantName: intent.restaurantName ?? prior.restaurantName ?? null,

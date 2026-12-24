@@ -4,7 +4,7 @@
  * One entry point, two brains: the stub planner (no key needed) and a real model
  * with tool calling. Both drive the same toolset, so guardrails behave identically.
  */
-import { providerName, modelName, callModel, estimateCost } from './providers.js';
+import { providerChain, modelFor, callModel, estimateCost } from './providers.js';
 import { createToolset, TOOL_SPECS } from './tools.js';
 import { runStub } from './stub.js';
 import { buildFacts, factSheet, contradictions, answerFromFacts } from './grounding.js';
@@ -53,100 +53,136 @@ function toMessages(history, text) {
   return messages;
 }
 
-export async function runAgent({ userId, profile, text, history = [], emit = () => {} }) {
-  const toolset = createToolset(userId, profile);
-  const started = Date.now();
-  const provider = providerName();
+/** Tools that change state. Once one has run, the turn must not be re-run on another model. */
+const MUTATING = new Set(['add_to_cart', 'update_qty', 'clear_cart', 'place_order', 'cancel_order']);
 
-  if (provider === 'stub') {
-    const result = await runStub({ text, history, toolset, profile, emit });
-    return { ...result, provider, model: 'stub', latency_ms: Date.now() - started, usage: { input: 0, output: 0 }, cost_usd: 0 };
-  }
-
+/** One model, one turn: tool calls until it answers, or throws. */
+async function runModelOnce(provider, { profile, text, history, toolset, emit, calls, usage }) {
   const messages = toMessages(history, text);
-  const usage = { input: 0, output: 0 };
-  const calls = [];
-  let finalText = '';
+  for (let step = 0; step < MAX_STEPS; step += 1) {
+    // Rebuilt every step: the fact sheet grows as the tools answer, so the model
+    // is never asked to speak from memory of an earlier step's payload.
+    messages[0].text = systemPrompt(profile, buildFacts(calls));
+    const reply = await callModel({ messages, tools: TOOL_SPECS, temperature: 0.2 }, provider);
+    usage.input += reply.usage?.input ?? 0;
+    usage.output += reply.usage?.output ?? 0;
 
-  try {
-    for (let step = 0; step < MAX_STEPS; step += 1) {
-      // Rebuilt every step: the fact sheet grows as the tools answer, so the model
-      // is never asked to speak from memory of an earlier step's payload.
-      messages[0].text = systemPrompt(profile, buildFacts(calls));
-      const reply = await callModel({ messages, tools: TOOL_SPECS, temperature: 0.2 });
-      usage.input += reply.usage?.input ?? 0;
-      usage.output += reply.usage?.output ?? 0;
-
-      if (reply.tool_calls?.length) {
-        messages.push({ role: 'assistant', text: reply.text ?? '', tool_calls: reply.tool_calls });
-        for (const call of reply.tool_calls) {
-          emit({ type: 'tool_call', name: call.name, args: call.arguments });
-          const result = await toolset.call(call.name, call.arguments ?? {});
-          calls.push({ name: call.name, args: call.arguments, result });
-          emit({ type: 'tool_result', name: call.name, result });
-          messages.push({ role: 'tool', tool_call_id: call.id, name: call.name, text: JSON.stringify(result).slice(0, 6000) });
-        }
-        continue;
+    if (reply.tool_calls?.length) {
+      messages.push({ role: 'assistant', text: reply.text ?? '', tool_calls: reply.tool_calls });
+      for (const call of reply.tool_calls) {
+        emit({ type: 'tool_call', name: call.name, args: call.arguments });
+        const result = await toolset.call(call.name, call.arguments ?? {});
+        calls.push({ name: call.name, args: call.arguments, result });
+        emit({ type: 'tool_result', name: call.name, result });
+        messages.push({ role: 'tool', tool_call_id: call.id, name: call.name, text: JSON.stringify(result).slice(0, 6000) });
       }
-      finalText = reply.text ?? '';
-      break;
+      continue;
     }
+    const finalText = reply.text ?? '';
     // The live app shipped a "(no reply)" bubble: the model called its tools and
-    // then returned an empty message. Any empty final answer is a failed turn, so
-    // fall back to the stub, which always says something.
+    // then answered with nothing. An empty answer is a failed turn.
     if (!finalText.trim()) {
       throw new Error(calls.length
         ? 'the model stopped after its tool calls without an answer'
         : 'the model returned no answer and made no tool call');
     }
-  } catch (err) {
-    // A provider that is rate-limited, down or misconfigured must not take the
-    // whole app with it. Answer with the stub planner instead, and say so in the
-    // meta so the failure is visible rather than silent.
-    const fallback = await runStub({ text, history, toolset, profile, emit });
+    return finalText;
+  }
+  throw new Error(`the model did not answer within ${MAX_STEPS} steps`);
+}
+
+export async function runAgent({ userId, profile, text, history = [], emit = () => {} }) {
+  const toolset = createToolset(userId, profile);
+  const started = Date.now();
+  const chain = providerChain();
+
+  if (!chain.length) {
+    const result = await runStub({ text, history, toolset, profile, emit });
+    return { ...result, provider: 'stub', model: 'stub', latency_ms: Date.now() - started, usage: { input: 0, output: 0 }, cost_usd: 0 };
+  }
+
+  // One turn walks the chain: the configured provider first, then the next one
+  // with a key, then the stub planner. An exhausted free tier is the ordinary
+  // case, not an outage.
+  const attempts = [];
+  for (const provider of chain) {
+    const calls = [];
+    const usage = { input: 0, output: 0 };
+    let finalText;
+    try {
+      finalText = await runModelOnce(provider, { profile, text, history, toolset, emit, calls, usage });
+    } catch (err) {
+      const reason = String(err?.message ?? err).slice(0, 300);
+      attempts.push({ provider, model: modelFor(provider), reason });
+      // A turn that already changed the cart must not be re-run on another model:
+      // the second attempt would add the same dish again. Answer from what the
+      // tools returned and say what happened.
+      if (calls.some((call) => MUTATING.has(call.name))) {
+        const facts = buildFacts(calls);
+        return {
+          reply: answerFromFacts(facts, { city: profile?.city }),
+          calls,
+          provider: 'stub',
+          model: 'stub',
+          requested_provider: chain[0],
+          fallback_reason: reason,
+          attempts,
+          stopped_after_change: true,
+          usage,
+          cost_usd: 0,
+          latency_ms: Date.now() - started,
+        };
+      }
+      continue;
+    }
+
+    // A reply that disagrees with its own tool results is replaced, not shipped.
+    const facts = buildFacts(calls);
+    const problems = contradictions(finalText, facts);
+    let reply = finalText;
+    if (problems.length) {
+      reply = answerFromFacts(facts, { city: profile?.city });
+      try {
+        await recordEvent(userId, 'agent.contradiction', {
+          problems,
+          said: finalText.slice(0, 500),
+          replaced_with: reply.slice(0, 500),
+          provider,
+          model: modelFor(provider),
+        }, 'agent');
+      } catch {
+        // The ledger is for counting these, not for blocking the answer.
+      }
+    }
+
+    const model = modelFor(provider);
     return {
-      ...fallback,
-      provider: 'stub',
-      model: 'stub',
-      requested_provider: provider,
-      fallback_reason: String(err?.message ?? err).slice(0, 300),
+      reply,
+      calls,
+      provider,
+      model,
+      requested_provider: chain[0],
+      attempts,
       usage,
-      cost_usd: 0,
+      cost_usd: estimateCost(model, usage),
       latency_ms: Date.now() - started,
+      contradiction: problems.length ? problems : null,
     };
   }
 
-  // A reply that disagrees with its own tool results is replaced, not shipped.
-  // The check is decidable from the payload, so this is a lock rather than a
-  // second opinion: if the search returned rows, "nothing matched" cannot go out.
-  const facts = buildFacts(calls);
-  const problems = contradictions(finalText, facts);
-  let reply = finalText;
-  if (problems.length) {
-    reply = answerFromFacts(facts, { city: profile?.city });
-    try {
-      await recordEvent(userId, 'agent.contradiction', {
-        problems,
-        said: finalText.slice(0, 500),
-        replaced_with: reply.slice(0, 500),
-        provider,
-        model: modelName(),
-      }, 'agent');
-    } catch {
-      // The ledger is for counting these, not for blocking the answer.
-    }
-  }
-
-  const model = modelName();
+  // Every provider failed before touching the cart. The stub answers, and the meta
+  // says which providers were tried and why each one was dropped.
+  const fallback = await runStub({ text, history, toolset, profile, emit });
   return {
-    reply,
-    calls,
-    provider,
-    model,
-    usage,
-    cost_usd: estimateCost(model, usage),
+    ...fallback,
+    provider: 'stub',
+    model: 'stub',
+    requested_provider: chain[0],
+    fallback_reason: attempts.map((a) => `${a.provider}: ${a.reason}`).join(' | ').slice(0, 600),
+    attempts,
+    usage: { input: 0, output: 0 },
+    cost_usd: 0,
     latency_ms: Date.now() - started,
-    contradiction: problems.length ? problems : null,
   };
 }
 

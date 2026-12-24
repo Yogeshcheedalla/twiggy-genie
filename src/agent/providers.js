@@ -22,6 +22,28 @@ const KEY_VARS = {
   openrouter: 'OPENROUTER_API_KEY',
 };
 
+/** Order in which providers are tried, each turn. */
+export const PROVIDER_ORDER = ['groq', 'gemini', 'openrouter'];
+
+/**
+ * The providers that can answer right now, in the order they should be tried.
+ *
+ * One exhausted free tier should not take the assistant down to a rule parser:
+ * the next provider with a key gets the turn instead.
+ */
+export function providerChain() {
+  const requested = configuredProvider();
+  const ordered = requested !== 'stub' && KEY_VARS[requested]
+    ? [requested, ...PROVIDER_ORDER.filter((p) => p !== requested)]
+    : [...PROVIDER_ORDER];
+  return ordered.filter((p) => KEY_VARS[p] && process.env[KEY_VARS[p]]);
+}
+
+/** The model id for a provider, honouring LLM_MODEL. */
+export function modelFor(provider) {
+  return process.env.LLM_MODEL || DEFAULTS[provider] || 'stub';
+}
+
 /** What LLM_PROVIDER asks for, whether or not it is usable. */
 export function configuredProvider() {
   return (process.env.LLM_PROVIDER || 'stub').toLowerCase();
@@ -35,18 +57,22 @@ export function configuredProvider() {
  * and makes the misconfiguration visible in /healthz instead of in a 500.
  */
 export function providerName() {
-  const requested = configuredProvider();
-  if (requested === 'stub') return 'stub';
-  const keyVar = KEY_VARS[requested];
-  if (!keyVar) return 'stub';
-  return process.env[keyVar] ? requested : 'stub';
+  if (configuredProvider() === 'stub') return 'stub';
+  return providerChain()[0] ?? 'stub';
 }
 
 /** What /healthz reports, so the deployed configuration is checkable from outside. */
 export function providerStatus() {
   const configured = configuredProvider();
   const active = providerName();
-  const status = { configured, active, model: modelName() };
+  const status = {
+    configured,
+    active,
+    model: modelName(),
+    // The whole chain, in the order a turn will try it, ending in the stub.
+    chain: [...providerChain(), 'stub'],
+    chain_models: providerChain().map((p) => `${p}:${modelFor(p)}`),
+  };
   if (active === 'stub' && configured !== 'stub') {
     status.reason = KEY_VARS[configured]
       ? `${KEY_VARS[configured]} is not set, so the stub planner answered`
@@ -56,8 +82,7 @@ export function providerStatus() {
 }
 
 export function modelName() {
-  const p = providerName();
-  return process.env.LLM_MODEL || DEFAULTS[p] || 'stub';
+  return modelFor(providerName());
 }
 
 /** Rough cost table in USD per 1M tokens, used by the eval to report spend. */
@@ -78,7 +103,7 @@ export function estimateCost(model, usage) {
 async function callGemini({ messages, tools, temperature }) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error('GEMINI_API_KEY is not set');
-  const model = modelName();
+  const model = modelFor('gemini');
   const system = messages.filter((m) => m.role === 'system').map((m) => m.text).join('\n\n');
   const contents = messages
     .filter((m) => m.role !== 'system')
@@ -94,7 +119,8 @@ async function callGemini({ messages, tools, temperature }) {
       ? [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })) }]
       : undefined,
   };
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+  const base = process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta';
+  const res = await fetch(`${base}/models/${model}:generateContent?key=${key}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
@@ -169,10 +195,10 @@ function baseUrlFor(provider) {
   return 'https://openrouter.ai/api/v1';
 }
 
-export async function callModel(payload) {
-  const provider = providerName();
+export async function callModel(payload, explicitProvider = null) {
+  const provider = explicitProvider ?? providerName();
   if (provider === 'gemini') return callGemini(payload);
-  if (provider === 'groq') return callOpenAiCompatible(payload, { baseUrl: baseUrlFor('groq'), key: process.env.GROQ_API_KEY, model: modelName() });
-  if (provider === 'openrouter') return callOpenAiCompatible(payload, { baseUrl: baseUrlFor('openrouter'), key: process.env.OPENROUTER_API_KEY, model: modelName() });
+  if (provider === 'groq') return callOpenAiCompatible(payload, { baseUrl: baseUrlFor('groq'), key: process.env.GROQ_API_KEY, model: modelFor('groq') });
+  if (provider === 'openrouter') return callOpenAiCompatible(payload, { baseUrl: baseUrlFor('openrouter'), key: process.env.OPENROUTER_API_KEY, model: modelFor('openrouter') });
   throw new Error(`Unknown LLM_PROVIDER "${provider}". Use stub, gemini, groq or openrouter.`);
 }

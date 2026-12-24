@@ -276,6 +276,9 @@ export function createApp() {
           // Set when the model's own reply contradicted its tool results and was
           // replaced by the answer built from them.
           contradiction: result.contradiction ?? null,
+          // Which providers were tried this turn, in order, and why each was dropped.
+          attempts: result.attempts ?? [],
+          stopped_after_change: result.stopped_after_change ?? false,
         },
       });
       send({ type: 'cart', cart: await getCartView(req.user.user_id, req.profile) });

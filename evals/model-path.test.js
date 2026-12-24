@@ -216,3 +216,48 @@ test('a reply naming a restaurant no tool returned is replaced', async () => {
     lie = null;
   }
 });
+
+/* ------------------------------------------------- a provider chain fallback -- */
+
+test('an exhausted Groq quota moves the turn to Gemini, not to the stub', async () => {
+  // Groq answers 429 for everything; Gemini answers properly. The turn must land
+  // on Gemini, and the meta must say Groq was tried first and why it dropped out.
+  const quota = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(429, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'Rate limit reached ... requests per day (RPD): Limit 100, Used 100' } }));
+    });
+  });
+  const gemini = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: 'Answered by Gemini for this turn.' }] } }],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+      }));
+    });
+  });
+  await new Promise((r) => quota.listen(0, '127.0.0.1', r));
+  await new Promise((r) => gemini.listen(0, '127.0.0.1', r));
+
+  const saved = { base: process.env.LLM_BASE_URL, gem: process.env.GEMINI_BASE_URL, gkey: process.env.GEMINI_API_KEY };
+  process.env.LLM_BASE_URL = `http://127.0.0.1:${quota.address().port}/openai/v1`;
+  process.env.GEMINI_BASE_URL = `http://127.0.0.1:${gemini.address().port}/v1beta`;
+  process.env.GEMINI_API_KEY = 'test-gemini-key';
+  try {
+    const token = await user();
+    const final = await chat(token, 'romantic date');
+    assert.equal(final.meta?.provider, 'gemini', `expected gemini, got ${JSON.stringify(final.meta)}`);
+    assert.equal(final.reply, 'Answered by Gemini for this turn.');
+    assert.equal(final.meta?.attempts?.[0]?.provider, 'groq');
+    assert.match(final.meta?.attempts?.[0]?.reason ?? '', /429/);
+  } finally {
+    process.env.LLM_BASE_URL = saved.base;
+    if (saved.gem === undefined) delete process.env.GEMINI_BASE_URL; else process.env.GEMINI_BASE_URL = saved.gem;
+    if (saved.gkey === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = saved.gkey;
+    quota.close();
+    gemini.close();
+  }
+});

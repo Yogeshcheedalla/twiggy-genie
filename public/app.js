@@ -450,11 +450,15 @@ function bind() {
 
 async function boot() {
   bind();
+  // Show the sign-in screen straight away: a cold start plus a hosted database can
+  // take a few seconds, and a blank "Loading" page for that long reads as broken.
+  // If a session turns out to exist, we swap to the app a moment later.
+  showAuth();
   try {
     await api('/api/me');
     await showApp();
   } catch {
-    showAuth();
+    /* no session: the sign-in screen is already up */
   }
 }
 

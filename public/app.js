@@ -78,13 +78,18 @@ function greet() {
 async function refreshProfile() {
   const data = await api('/api/me');
   profile = data.profile;
+  renderChips();
+  renderSuggestions();
+}
+
+/** The chips under the header: city, diet, allergies, budget. */
+function renderChips() {
   const chips = $('#profile-chips');
   chips.innerHTML = '';
   chips.append(el('span', 'chip', profile.city));
   chips.append(el('span', 'chip', profile.diet === 'nonveg' ? 'non-veg' : profile.diet));
   if (profile.allergens.length) chips.append(el('span', 'chip warn', `no ${profile.allergens.map((a) => a.replace('_', ' ')).join(', ')}`));
   if (profile.budget) chips.append(el('span', 'chip', `budget ${rupees(profile.budget)}`));
-  renderSuggestions();
 }
 
 function renderSuggestions() {
@@ -201,6 +206,12 @@ async function sendMessage(text) {
         addMessage('assistant', `Something broke: ${event.message}`);
       } else if (event.type === 'cart') {
         renderCart(event.cart);
+      } else if (event.type === 'profile') {
+        // The agent saved a diet the user stated, so the chips stop disagreeing
+        // with what it just said.
+        profile = event.profile;
+        renderChips();
+        renderSuggestions();
       }
     }
   }

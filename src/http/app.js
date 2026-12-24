@@ -14,6 +14,7 @@ import { previewOrder, placeOrder, trackOrder, cancelOrder, listOrders, getPrefe
 import { countViolations } from '../services/audit.js';
 import { createMcpServer } from '../mcp/server.js';
 import { runAgent } from '../agent/loop.js';
+import { statedDiet } from '../agent/stub.js';
 import { providerName, modelName } from '../agent/providers.js';
 
 const SESSION_COOKIE = 'tg_sid';
@@ -245,7 +246,16 @@ export function createApp() {
     const emit = (event) => send(event);
 
     try {
-      const result = await runAgent({ userId: req.user.user_id, profile: req.profile, text, history, emit });
+      // A diet stated in the conversation is a change to the profile, not a passing
+      // mood: the cart guardrail reads the profile, so answering "non veg" without
+      // saving it means the next dish would still be refused as a veg-only account.
+      const stated = statedDiet(text);
+      let profile = req.profile;
+      if (stated && stated !== profile.diet) {
+        profile = await updateProfile(req.user.user_id, { diet: stated });
+        send({ type: 'profile', profile });
+      }
+      const result = await runAgent({ userId: req.user.user_id, profile, text, history, emit });
       send({ type: 'final', reply: result.reply, meta: { provider: result.provider, model: result.model, latency_ms: result.latency_ms, cost_usd: result.cost_usd, calls: result.calls?.length ?? 0 } });
       send({ type: 'cart', cart: await getCartView(req.user.user_id, req.profile) });
     } catch (err) {

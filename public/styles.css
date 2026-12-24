@@ -160,3 +160,30 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
   background: #241a12; border: 1px solid #4a3520; color: #ffcf9e;
   padding: 10px 16px; border-radius: 10px; font-size: 13.5px; z-index: 20; max-width: 90vw;
 }
+
+/* --------------------------------------------------------------- mobile -- */
+@media (max-width: 900px) {
+  body { font-size: 15px; }
+  .app { height: auto; min-height: 100dvh; }
+  .topbar { flex-wrap: wrap; gap: 8px 10px; padding: 10px 12px; }
+  .brand { font-size: 16px; }
+  .top-actions { margin-left: auto; gap: 6px; }
+  .ghost { padding: 6px 10px; font-size: 13px; }
+  .chips { order: 3; width: 100%; gap: 5px; }
+  .chip { font-size: 11.5px; padding: 2px 8px; }
+
+  .layout { display: flex; flex-direction: column; }
+  .chat-pane { min-height: 58dvh; }
+  .thread { padding: 14px 12px 4px; gap: 10px; max-height: 52dvh; }
+  .msg { max-width: 100%; }
+  .bubble { padding: 10px 12px; font-size: 14.5px; }
+  .tool { font-size: 12px; padding: 5px 8px; }
+
+  .composer { position: sticky; bottom: 0; padding: 8px 12px 14px; background: var(--ink); border-top: 1px solid var(--line); }
+  .suggestions { overflow-x: auto; flex-wrap: nowrap; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+  .suggestions button { white-space: nowrap; }
+  #chat-input { padding: 12px; font-size: 15px; }
+
+  .side { border-left: 0; border-top: 1px solid var(--line); padding: 12px; }
+  .card { padding: 12px; }
+}

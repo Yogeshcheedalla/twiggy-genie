@@ -197,3 +197,56 @@ violations from that ledger, not by reading chat transcripts and guessing.
 4. Property-based tests on the confirmation capability (fuzz the fingerprint, try to
    replay, try to swap carts between users).
 5. A proper routing estimate from a maps API, cached per restaurant.
+
+
+---
+
+## Grounding: what a reply is allowed to say
+
+`src/agent/grounding.js` is the layer between the tools and the model's words.
+
+- **The payload.** `buildFacts(calls)` turns every tool result of one turn into the facts a
+  reply may use: restaurants with cuisine, cheapest dish, ETA and hours; available dishes
+  with prices; cart lines; totals; orders; and the refused calls. A dish the guardrails
+  blocked is not in it, so the model cannot offer it.
+- **The fact sheet.** `factSheet(facts)` renders that payload, and `systemPrompt(profile,
+  facts)` carries it as the only facts for the turn. The sheet is rebuilt before **every**
+  model call, so it grows as the tools answer instead of the model relying on memory of an
+  earlier step.
+- **The check.** `contradictions(reply, facts)` flags a reply that says nothing matched
+  while rows came back, that names a restaurant no tool returned, or that quotes a raw tool
+  error. When it fires, `answerFromFacts(facts)` replaces the reply with one built from the
+  payload, and the event is written to the `events` ledger as `agent.contradiction` with
+  what the model said and what was sent instead. The reply meta carries the contradiction,
+  so the UI and the eval can see it happen.
+
+The prompt is guidance; the payload and the check are the lock. The guardrails stay where
+they were - diet, allergens, delivered-total budget, injection quarantine and confirmation
+before an order are enforced in code at the tool layer, for both front doors.
+
+## Providers and the fallback chain
+
+`src/agent/providers.js` holds one interface over three providers plus the stub. A turn
+walks a chain: the configured provider, then the others with a key, then the stub planner
+(`runAgent` in `src/agent/loop.js`). Each attempt records why it was dropped, and the meta
+carries the whole list. Three details that are easy to get wrong and are handled here:
+
+- `LLM_MODEL` applies to the configured provider only; a fallback provider keeps its own
+  model or uses `LLM_MODEL_<PROVIDER>`. Reading `LLM_MODEL` for every provider sent a Groq
+  model id to Gemini, which answered 404 and dropped the turn.
+- Gemini's function declarations reject `additionalProperties`, which every tool schema
+  here sets; `geminiSchema()` strips it.
+- A turn that already changed the cart is not re-run on another model, because the second
+  attempt would add the same dish again.
+
+## Testing
+
+- `npm test` - unit and conversation tests, including `evals/grounding.test.js` (the payload
+  and the check) and `evals/model-path.test.js` (the model path against a stand-in endpoint:
+  tool calls, an empty answer, a lying answer, a quota fallback, a rejected schema).
+- `npm run eval` - the 40 scripted intents end to end, graded on outcome.
+- `evals/live-prompts.js` with `evals/prompts.json` - 51 real phrasings against a
+  deployment; rows accumulate in `evals/.prompt-rows.jsonl` and merge into
+  `evals/prompt-report.md`, failures kept in.
+- `evals/surface.js` - the eight MCP tools and the HTTP edges, including the negative
+  cases, into `evals/surface-report.md`.

@@ -54,7 +54,8 @@ runs a deterministic planner over the same tools.
 | --- | --- |
 | `APP_SECRET` | Signs confirmation capabilities and session cookies. Change it in production. |
 | `DATABASE_URL` | Postgres URL. Empty means "use the local SQLite file". |
-| `LLM_PROVIDER` | `stub` (default), `gemini`, `groq`, `openrouter`. |
+| `LLM_PROVIDER` | `stub` (default), `groq`, `gemini`, `openrouter`. Sets which provider is tried first; the rest of the chain follows. |
+| `LLM_MODEL` / `LLM_MODEL_<PROVIDER>` | Optional. `LLM_MODEL` applies to the configured provider only; a fallback provider uses its own default or its own `LLM_MODEL_GEMINI` / `LLM_MODEL_GROQ`. |
 | `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY` | Only for the matching provider. Without it the app quietly uses the stub planner instead of failing. |
 | `LLM_MODEL` | Optional. Defaults to `openai/gpt-oss-20b` on Groq, `gemini-2.0-flash` on Gemini. |
 | `LLM_BASE_URL` | Optional. Points the OpenAI-compatible providers at a proxy or a stand-in. |
@@ -319,3 +320,57 @@ source.
 ## Licence
 
 MIT.
+
+
+---
+
+## The provider chain
+
+A turn does not depend on one model being available. `src/agent/providers.js` builds a
+chain - the configured provider first, then the others that have a key, then the stub
+planner - and `src/agent/loop.js` walks it per turn:
+
+```
+groq (openai/gpt-oss-20b)  ->  gemini (gemini-3.8-flash)  ->  stub planner
+```
+
+A 429, a retired model, a timeout or an empty answer drops that provider for that turn and
+the next one answers. The reply meta carries `attempts`: every provider tried, in order,
+with the reason it was dropped, and `/healthz` reports the chain itself:
+
+```json
+{ "provider_status": { "configured": "groq", "active": "groq",
+  "chain": ["groq", "gemini", "stub"],
+  "chain_models": ["groq:openai/gpt-oss-20b", "gemini:gemini-3.8-flash"] } }
+```
+
+Two rules the chain keeps: it will not re-run a turn on another model after a tool has
+already changed the cart (the second attempt would add the same dish again), and it never
+hides which provider answered.
+
+State of the chain as of this commit: the Groq leg answers when its free daily quota is
+available; when Groq returns 429 the turn reaches Gemini with the right model id, but the
+Gemini call has been timing out at 30s on a turn carrying the full fact sheet and eight
+tool schemas, so the turn currently lands on the stub. **The Gemini leg is reached but not
+yet green.** That is the open defect.
+
+## What is different here
+
+Each claim points at the file or test that proves it.
+
+| Claim | Proof |
+| --- | --- |
+| The model may only use facts a tool returned this turn, and a reply that contradicts its own payload is replaced by one built from the payload | `src/agent/grounding.js`, `evals/grounding.test.js`, `evals/model-path.test.js` (lying-model cases) |
+| A reply that quotes a raw tool error, names a restaurant no tool returned, or claims nothing matched while rows came back never reaches the user | `contradictions()` in `src/agent/grounding.js`, logged to the event ledger as `agent.contradiction` |
+| Diet, allergens, budget on the delivered total, high-value re-confirmation, injection quarantine and confirmation-before-order are enforced in code at the tool layer, not by the prompt | `src/domain/policy.js`, `src/services/cart.js`, `src/services/orders.js`, `evals/guardrails.test.js` |
+| Allergens are inferred from the dish name as well as read from the tag, so an untagged "Prawn Curry" is still refused | `inferAllergensFromName` in `src/domain/policy.js`, tested in `evals/guardrails.test.js` |
+| Listings that contain instructions addressed to the assistant are quarantined before the model ever sees them | `src/domain/injection.js`, `evals/guardrails.test.js` |
+| The same guardrails apply to the web agent and to the MCP server, because both call the same services | `src/agent/tools.js`, `src/mcp/server.js`, `evals/surface.js` |
+| An occasion, a meal word and a price floor are understood as such, and a name that does not match falls back to a search instead of a dead end | `src/agent/stub.js`, `evals/phrasing.test.js`, `evals/prompts.json` |
+| Every one of the eight MCP tools is exercised against the deployment, including a replayed confirmation, a malformed payload, an unknown tool and a missing token | `evals/surface.js` -> `evals/surface-report.md` |
+| The 40 scripted intents are graded on outcome, not wording, and the harness seeds its own database so an empty one cannot grade as a pass | `evals/run.js` |
+
+Unproven, and marked as such: the Gemini leg of the chain (reached, times out at 30s); the
+stub's handling of back-references and order status when a turn falls back to it (five
+prompts in `evals/prompt-report.md` fail for exactly this); the prompt-chip row on mobile,
+which overflows the viewport.

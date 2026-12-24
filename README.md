@@ -203,7 +203,7 @@ Latest run, stub provider, 40 intents, local SQLite:
 
 | Intents | Passed | Success | Constraint violations | Avg tool calls | p50 | p95 | Cost |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 40 | 40 | 100% | 0 | 3.27 | 11ms | 36ms | $0 |
+| 40 | 40 | 100% | 0 | 3.27 | 10ms | 34ms | $0 |
 
 The harness seeds `data/eval.db` itself. It did not use to, and an empty database grades
 as a pass - no restaurants, no orders, so "no allergen in the cart" holds trivially. A run

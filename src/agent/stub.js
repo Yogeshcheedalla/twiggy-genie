@@ -168,11 +168,14 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
       exclude_allergens: intent.allergens,
       limit: 3,
     });
-    const options = (browse.restaurants ?? []).filter((r) => !intent.budget || r.cheapest_matching_dish <= intent.budget);
+    const all = browse.restaurants ?? [];
+    const inBudget = all.filter((r) => !intent.budget || r.cheapest_matching_dish <= intent.budget);
+    const options = inBudget.length ? inBudget : all.slice(0, 3);
     if (options.length) {
       const list = options.map((r) => `${r.name} (${r.cuisine}, from ${rupees(r.cheapest_matching_dish)}, ${r.eta_minutes} min)`).join('; ');
+      const caveat = inBudget.length ? '' : ` - none of those are under ${rupees(intent.budget)} though`;
       return {
-        reply: `A few that fit${intent.budget ? ` under ${rupees(intent.budget)}` : ''}${intent.maxEta ? ` and arriving in about ${intent.maxEta} minutes` : ''}: ${list}. Which one?`,
+        reply: `A few that fit${intent.budget ? ` under ${rupees(intent.budget)}` : ''}${intent.maxEta ? ` and arriving in about ${intent.maxEta} minutes` : ''}: ${list}${caveat}. Which one?`,
         calls,
         asked: true,
       };

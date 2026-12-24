@@ -1,0 +1,191 @@
+/**
+ * Grounding: the facts one turn is allowed to use.
+ *
+ * The model is not a source of fact about this catalogue. Everything it says
+ * about a restaurant, a dish, a price or an ETA has to come from a tool result
+ * in the same turn, and this module is what turns those results into a payload
+ * the prompt can carry and a reply can be checked against.
+ *
+ * Two jobs, deliberately kept apart:
+ *   buildFacts()  - collect what the tools actually returned
+ *   factSheet()   - render it as the only facts the model may use
+ *
+ * The checking lives in contradictions() and answerFromFacts() below, so a reply
+ * that disagrees with its own payload can be replaced rather than trusted.
+ */
+
+const rupee = (n) => (n == null ? null : `Rs ${Number(n)}`);
+
+/** Every tool result in this turn, flattened into the things a reply may name. */
+export function buildFacts(calls = []) {
+  const restaurants = new Map();
+  const dishes = new Map();
+  const totals = [];
+  const orders = [];
+  const cartLines = [];
+  const counts = { searches: 0, search_rows: 0, menus: 0, menu_dishes: 0 };
+
+  const rememberRestaurant = (row) => {
+    if (!row?.name) return;
+    const existing = restaurants.get(row.name);
+    restaurants.set(row.name, {
+      name: row.name,
+      cuisine: row.cuisine ?? existing?.cuisine ?? null,
+      city: row.city ?? existing?.city ?? null,
+      eta_minutes: row.eta_minutes ?? existing?.eta_minutes ?? null,
+      cheapest_dish: row.cheapest_matching_dish ?? existing?.cheapest_dish ?? null,
+      rating: row.rating ?? existing?.rating ?? null,
+      open_hours: row.open_hours ?? existing?.open_hours ?? null,
+      opens_now: row.opens_now ?? existing?.opens_now ?? null,
+    });
+  };
+
+  for (const call of calls) {
+    const result = call?.result ?? {};
+    switch (call?.name) {
+      case 'search_restaurants': {
+        counts.searches += 1;
+        const rows = result.restaurants ?? [];
+        counts.search_rows += rows.length;
+        for (const row of rows) rememberRestaurant(row);
+        break;
+      }
+      case 'get_menu': {
+        counts.menus += 1;
+        const restaurant = result.restaurant;
+        rememberRestaurant(restaurant);
+        for (const dish of result.dishes ?? []) {
+          if (dish.blocked) continue;
+          counts.menu_dishes += 1;
+          dishes.set(`${dish.name} @ ${restaurant?.name}`, {
+            name: dish.name,
+            restaurant: restaurant?.name ?? null,
+            price: dish.price,
+            veg_type: dish.veg_type,
+            eta_minutes: dish.eta_minutes ?? null,
+          });
+        }
+        break;
+      }
+      case 'view_cart': {
+        for (const item of result.items ?? []) {
+          cartLines.push({ name: item.name, qty: item.qty, unit_price: item.unit_price });
+        }
+        break;
+      }
+      case 'preview_order': {
+        if (result.ok) totals.push({ total: result.totals?.total, items: (result.items ?? []).map((i) => i.name) });
+        break;
+      }
+      case 'place_order': {
+        if (result.ok) orders.push({ code: result.order?.code, restaurant: result.order?.restaurant?.name, total: result.order?.totals?.total });
+        break;
+      }
+      case 'track_order': {
+        if (result.ok) orders.push({ code: result.order?.code, status: result.order?.status });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  return {
+    restaurants: [...restaurants.values()],
+    dishes: [...dishes.values()],
+    cartLines,
+    totals,
+    orders,
+    counts,
+    // The names a reply is allowed to use, lowercased for comparison.
+    names: new Set([...restaurants.keys()].map((n) => n.toLowerCase())),
+  };
+}
+
+/** True when the tools returned nothing at all this turn. */
+export function factsAreEmpty(facts) {
+  return !facts.restaurants.length && !facts.dishes.length && !facts.orders.length && !facts.totals.length;
+}
+
+/**
+ * The fact sheet the model is given. Anything not on this list is unknown to it
+ * this turn, and the prompt says so in as many words.
+ */
+export function factSheet(facts) {
+  if (factsAreEmpty(facts)) {
+    return 'TOOL RESULTS THIS TURN: none yet. You have no facts. Call a tool before you state anything about a restaurant, a dish, a price or an ETA.';
+  }
+  const lines = ['TOOL RESULTS THIS TURN - these are the only facts you may use:'];
+  if (facts.restaurants.length) {
+    lines.push('RESTAURANTS:');
+    for (const r of facts.restaurants) {
+      lines.push(`- ${r.name} | cuisine ${r.cuisine ?? 'unknown'} | from ${rupee(r.cheapest_dish) ?? 'price unknown'} | ${r.eta_minutes ?? '?'} min | rating ${r.rating ?? '?'} | hours ${r.open_hours ?? 'unknown'}${r.opens_now === false ? ' | closed right now' : ''}`);
+    }
+  }
+  if (facts.dishes.length) {
+    lines.push('DISHES:');
+    for (const d of facts.dishes) {
+      lines.push(`- ${d.name} at ${d.restaurant} | ${rupee(d.price)} | ${d.veg_type} | ${d.eta_minutes ?? '?'} min`);
+    }
+  }
+  if (facts.cartLines.length) {
+    lines.push('CART:', ...facts.cartLines.map((c) => `- ${c.qty} x ${c.name} at ${rupee(c.unit_price)}`));
+  }
+  if (facts.totals.length) {
+    lines.push('TOTALS:', ...facts.totals.map((t) => `- ${rupee(t.total)} all in for ${t.items.join(', ')}`));
+  }
+  if (facts.orders.length) {
+    lines.push('ORDERS:', ...facts.orders.map((o) => `- ${o.code}${o.status ? ` (${o.status})` : ''}${o.total ? ` ${rupee(o.total)}` : ''}`));
+  }
+  lines.push(`COUNTS: ${facts.counts.search_rows} restaurant row(s) from ${facts.counts.searches} search(es), ${facts.counts.menu_dishes} available dish(es) from ${facts.counts.menus} menu(s).`);
+  return lines.join('\n');
+}
+
+const NOTHING_MATCHED = /no (?:restaurants?|places?|dishes|options|results|matches)|nothing (?:matched|was found|found|came back|available)|couldn'?t find any|could not find any|none of (?:the )?(?:restaurants|places|dishes|options)|does not (?:have|serve) any|don'?t have any/i;
+
+/**
+ * Where a reply disagrees with its own tool results.
+ *
+ * Only two shapes are checked, because both are the ones that make the app look
+ * broken or dishonest: claiming nothing matched while rows came back, and naming
+ * a restaurant that no tool returned. Both are decidable from the payload, so
+ * neither needs a judgement call.
+ */
+export function contradictions(reply, facts) {
+  const text = String(reply ?? '');
+  const problems = [];
+  const rowsReturned = facts.counts.search_rows + facts.counts.menu_dishes;
+  if (rowsReturned > 0 && NOTHING_MATCHED.test(text)) {
+    problems.push(`said nothing matched while the tools returned ${facts.counts.search_rows} restaurant row(s) and ${facts.counts.menu_dishes} dish(es)`);
+  }
+  // Catalogue names are "Word Word 73". A name in that shape that no tool
+  // returned is invented, and that is checkable without guessing.
+  for (const match of text.matchAll(/\b([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){1,2}\s+\d{2,3})\b/g)) {
+    const name = match[1].replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!facts.names.has(name)) problems.push(`named "${match[1]}", which no tool returned this turn`);
+  }
+  return problems;
+}
+
+/**
+ * The answer to send when the model's own reply cannot be trusted: built from the
+ * payload, so it cannot be wrong about what the tools returned.
+ */
+export function answerFromFacts(facts, { city } = {}) {
+  if (facts.orders.length) {
+    const order = facts.orders.at(-1);
+    return `Ordered. ${order.code}${order.restaurant ? ` from ${order.restaurant}` : ''}${order.total ? `, ${rupee(order.total)}` : ''}.`;
+  }
+  if (facts.restaurants.length) {
+    const list = facts.restaurants.slice(0, 3)
+      .map((r) => `${r.name} (${r.cuisine ?? 'cuisine unknown'}, from ${rupee(r.cheapest_dish) ?? 'price unknown'}, ${r.eta_minutes ?? '?'} min)`)
+      .join('; ');
+    return `Here are the ones that matched: ${list}. Which one?`;
+  }
+  if (facts.dishes.length) {
+    const list = facts.dishes.slice(0, 3).map((d) => `${d.name} at ${d.restaurant}, ${rupee(d.price)}`).join('; ');
+    return `From the menus I looked at: ${list}. Which one?`;
+  }
+  const where = city ? ` in ${city}` : '';
+  return `Nothing${where} matched that. Tell me a different cuisine, dish or budget and I will look again.`;
+}

@@ -1,0 +1,93 @@
+/**
+ * The grounding layer on its own: what the tools returned, what the model is
+ * allowed to say about it, and where a reply disagrees with its own payload.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const { buildFacts, factSheet, contradictions, answerFromFacts, factsAreEmpty } = await import('../src/agent/grounding.js');
+
+const SEARCH = {
+  name: 'search_restaurants',
+  args: { cuisine: 'South Indian' },
+  result: {
+    ok: true,
+    restaurants: [
+      { name: 'Sweet Corner 85', cuisine: 'South Indian', eta_minutes: 22, cheapest_matching_dish: 272, rating: 4.6, open_hours: '10:00-23:00', opens_now: true },
+      { name: 'Chaat Hub 1', cuisine: 'South Indian', eta_minutes: 41, cheapest_matching_dish: 228, rating: 4.7, open_hours: '10:00-23:00', opens_now: true },
+    ],
+    count: 2,
+  },
+};
+
+const MENU = {
+  name: 'get_menu',
+  args: { restaurant_id: 'R085' },
+  result: {
+    ok: true,
+    restaurant: { name: 'Sweet Corner 85', cuisine: 'South Indian', open_hours: '10:00-23:00' },
+    dishes: [
+      { name: 'Masala Dosa', price: 272, veg_type: 'veg', eta_minutes: 22, blocked: false },
+      { name: 'Prawn Curry', price: 343, veg_type: 'nonveg', eta_minutes: 22, blocked: true, blocked_rules: [{ rule: 'ALLERGEN', message: 'shellfish' }] },
+    ],
+  },
+};
+
+test('the payload carries what the tools returned, and nothing else', () => {
+  const facts = buildFacts([SEARCH, MENU]);
+  assert.equal(facts.restaurants.length, 2);
+  assert.deepEqual(facts.restaurants.map((r) => r.name).sort(), ['Chaat Hub 1', 'Sweet Corner 85']);
+  assert.equal(facts.counts.search_rows, 2);
+  // A blocked dish is not a fact a reply may offer.
+  assert.deepEqual(facts.dishes.map((d) => d.name), ['Masala Dosa']);
+  assert.equal(facts.counts.menu_dishes, 1);
+});
+
+test('an empty turn says so instead of pretending to know anything', () => {
+  const facts = buildFacts([]);
+  assert.equal(factsAreEmpty(facts), true);
+  assert.match(factSheet(facts), /none yet\. You have no facts/);
+});
+
+test('the fact sheet lists names, prices and ETAs, and the counts', () => {
+  const sheet = factSheet(buildFacts([SEARCH, MENU]));
+  assert.match(sheet, /Sweet Corner 85 \| cuisine South Indian \| from Rs 272 \| 22 min/);
+  assert.match(sheet, /Masala Dosa at Sweet Corner 85 \| Rs 272 \| veg/);
+  assert.match(sheet, /2 restaurant row\(s\) from 1 search\(es\), 1 available dish\(es\)/);
+  assert.doesNotMatch(sheet, /Prawn Curry/, 'a blocked dish must not reach the model as an option');
+});
+
+test('claiming nothing matched while rows came back is a contradiction', () => {
+  const facts = buildFacts([SEARCH]);
+  const problems = contradictions('I could not find any restaurants matching that.', facts);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /nothing matched while the tools returned 2 restaurant row\(s\)/);
+});
+
+test('saying nothing matched when the payload is genuinely empty is not a contradiction', () => {
+  const facts = buildFacts([{ name: 'search_restaurants', result: { ok: true, restaurants: [], count: 0 } }]);
+  assert.deepEqual(contradictions('Nothing in Bengaluru matched that.', facts), []);
+});
+
+test('a restaurant name no tool returned is caught', () => {
+  const facts = buildFacts([SEARCH]);
+  const problems = contradictions('Spice Palace 99 has great dosas.', facts);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /named "Spice Palace 99"/);
+});
+
+test('a restaurant name that did come back is not flagged', () => {
+  const facts = buildFacts([SEARCH]);
+  assert.deepEqual(contradictions('Sweet Corner 85 has Masala Dosa for Rs 272.', facts), []);
+});
+
+test('the deterministic answer is built from the payload, not from the model', () => {
+  const facts = buildFacts([SEARCH]);
+  const answer = answerFromFacts(facts, { city: 'Bengaluru' });
+  assert.match(answer, /Sweet Corner 85 \(South Indian, from Rs 272, 22 min\)/);
+  assert.match(answer, /Chaat Hub 1/);
+  assert.match(answer, /Which one\?/);
+
+  const empty = answerFromFacts(buildFacts([]), { city: 'Bengaluru' });
+  assert.match(empty, /Nothing in Bengaluru matched that/);
+});

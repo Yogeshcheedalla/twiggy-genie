@@ -55,7 +55,22 @@ export function etaMinutes(dishPrepMinutes, distanceKm) {
   return dishPrepMinutes + travelMinutes(distanceKm);
 }
 
-/** Parse "10:00-23:00" or "18:00-02:00" and decide if the restaurant is open now. */
+/**
+ * Minutes since midnight in India, whatever the server's own clock says.
+ *
+ * The kitchens are in Bengaluru, Mumbai, Delhi, Hyderabad, Chennai and Pune, so
+ * "18:00-02:00" means 18:00 IST. Vercel runs the function in UTC, where the
+ * server's local hour is 5h30m behind: a restaurant that opens at 18:00 read as
+ * closed until 23:30 IST. Open hours are a fact about the restaurant, not about
+ * the machine that happens to be answering.
+ */
+export const IST_OFFSET_MINUTES = 330;
+
+export function istMinutes(at = new Date()) {
+  return (at.getUTCHours() * 60 + at.getUTCMinutes() + IST_OFFSET_MINUTES) % 1440;
+}
+
+/** Parse "10:00-23:00" or "18:00-02:00" and decide if the restaurant is open now, in IST. */
 export function isWithinOpenHours(openHours, at = new Date()) {
   if (!openHours || !openHours.includes('-')) return true;
   const [fromRaw, toRaw] = openHours.split('-').map((s) => s.trim());
@@ -65,7 +80,7 @@ export function isWithinOpenHours(openHours, at = new Date()) {
   };
   const from = toMin(fromRaw);
   const to = toMin(toRaw);
-  const minutes = at.getHours() * 60 + at.getMinutes();
+  const minutes = istMinutes(at);
   if (from === to) return true;
   if (from < to) return minutes >= from && minutes < to;
   return minutes >= from || minutes < to; // wraps midnight

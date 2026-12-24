@@ -173,7 +173,22 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
     if (!(browse.restaurants ?? []).length && intent.maxEta) {
       browse = await run('search_restaurants', { diet: intent.diet ?? undefined, exclude_allergens: intent.allergens, limit: 3 });
     }
-    const all = browse.restaurants ?? [];
+    let all = browse.restaurants ?? [];
+    if (!all.length) {
+      // Nothing open at all. Say that, and when the first kitchen opens, instead of
+      // asking a question the user cannot answer usefully.
+      const shut = await run('search_restaurants', { diet: intent.diet ?? undefined, exclude_allergens: intent.allergens, open_only: false, limit: 3 });
+      const closed = (shut.restaurants ?? []).filter((r) => !r.opens_now);
+      if (closed.length) {
+        const earliest = closed.map((r) => r.open_hours.split('-')[0]).sort()[0];
+        return {
+          reply: `Everything in ${profile.city} is shut right now - the earliest opens at ${earliest}. I can plan the order for then, or you can tell me a cuisine and I will show what is available later.`,
+          calls,
+          asked: true,
+        };
+      }
+      all = shut.restaurants ?? [];
+    }
     const inBudget = all.filter((r) => !intent.budget || r.cheapest_matching_dish <= intent.budget);
     const options = inBudget.length ? inBudget : all.slice(0, 3);
     if (options.length) {

@@ -15,7 +15,7 @@
     "setup": "node scripts/migrate.js && node scripts/seed.js",
     "eval": "node evals/run.js",
     "mcp:smoke": "node scripts/mcp-smoke.js",
-    "test": "node --test evals/guardrails.test.js"
+    "test": "node --test evals/*.test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",

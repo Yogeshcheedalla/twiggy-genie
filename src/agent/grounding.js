@@ -23,6 +23,7 @@ export function buildFacts(calls = []) {
   const totals = [];
   const orders = [];
   const cartLines = [];
+  const errors = [];
   const counts = { searches: 0, search_rows: 0, menus: 0, menu_dishes: 0 };
 
   const rememberRestaurant = (row) => {
@@ -42,6 +43,11 @@ export function buildFacts(calls = []) {
 
   for (const call of calls) {
     const result = call?.result ?? {};
+    // A refused call is a fact about the turn too: the model may need to correct
+    // its arguments, and it must never hand the raw reason to the user.
+    if (result.ok === false && result.error?.message) {
+      errors.push({ tool: call?.name, code: result.error.code ?? null, message: String(result.error.message) });
+    }
     switch (call?.name) {
       case 'search_restaurants': {
         counts.searches += 1;
@@ -96,6 +102,7 @@ export function buildFacts(calls = []) {
     cartLines,
     totals,
     orders,
+    errors,
     counts,
     // The names a reply is allowed to use, lowercased for comparison.
     names: new Set([...restaurants.keys()].map((n) => n.toLowerCase())),
@@ -160,6 +167,14 @@ export function contradictions(reply, facts) {
   }
   // Catalogue names are "Word Word 73". A name in that shape that no tool
   // returned is invented, and that is checkable without guessing.
+  // A raw tool error in the reply is a bug shown to the user: "qty must be a whole
+  // number between 1 and 20" is our validation message, not an answer.
+  for (const error of facts.errors) {
+    const fragment = error.message.slice(0, 40);
+    if (fragment && text.toLowerCase().includes(fragment.toLowerCase())) {
+      problems.push(`passed a raw tool error to the user: ${fragment}`);
+    }
+  }
   for (const match of text.matchAll(/\b([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){1,2}\s+\d{2,3})\b/g)) {
     const name = match[1].replace(/\s+/g, ' ').trim().toLowerCase();
     if (!facts.names.has(name)) problems.push(`named "${match[1]}", which no tool returned this turn`);

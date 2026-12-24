@@ -91,3 +91,10 @@ test('the deterministic answer is built from the payload, not from the model', (
   const empty = answerFromFacts(buildFacts([]), { city: 'Bengaluru' });
   assert.match(empty, /Nothing in Bengaluru matched that/);
 });
+
+test('a raw tool error in the reply is a contradiction, not an answer', () => {
+  const facts = buildFacts([{ name: 'add_to_cart', result: { ok: false, error: { code: 'BAD_QTY', message: 'qty must be a whole number between 1 and 20' } } }, SEARCH]);
+  const problems = contradictions('qty must be a whole number between 1 and 20', facts);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /raw tool error/);
+});

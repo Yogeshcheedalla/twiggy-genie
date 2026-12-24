@@ -62,6 +62,11 @@ export async function searchRestaurants(options = {}) {
     city = profile.city,
     cuisine = null,
     text = null,
+    // Both front doors document this filter as `query` (the MCP tool schema and
+    // the agent toolset), while the service calls it `text`. It used to be read
+    // from `text` only, so every "order from Spice House 7" was silently dropped
+    // and the top-rated restaurant was used instead.
+    query: textQuery = null,
     max_price = null,
     min_rating = null,
     max_eta_minutes = null,
@@ -71,6 +76,7 @@ export async function searchRestaurants(options = {}) {
     limit = 10,
   } = options;
 
+  const searchText = text ?? textQuery;
   const filters = [];
   const params = [];
   const cityName = normaliseCity(city);
@@ -86,9 +92,9 @@ export async function searchRestaurants(options = {}) {
     filters.push('rating >= ?');
     params.push(Number(min_rating));
   }
-  if (text) {
+  if (searchText) {
     filters.push('(LOWER(name) LIKE ? OR LOWER(cuisine) LIKE ? OR LOWER(description_clean) LIKE ?)');
-    const like = `%${String(text).toLowerCase()}%`;
+    const like = `%${String(searchText).toLowerCase()}%`;
     params.push(like, like, like);
   }
 
@@ -97,7 +103,7 @@ export async function searchRestaurants(options = {}) {
 
   const restaurants = restaurantRows.map(rowToRestaurant);
   if (!restaurants.length) {
-    return { restaurants: [], applied_filters: { city: cityName, cuisine, text, max_price, min_rating, max_eta_minutes, diet, exclude_allergens }, note: 'No restaurants matched those filters.' };
+    return { restaurants: [], applied_filters: { city: cityName, cuisine, text: searchText, max_price, min_rating, max_eta_minutes, diet, exclude_allergens }, note: 'No restaurants matched those filters.' };
   }
 
   const ids = restaurants.map((r) => r.id);

@@ -261,3 +261,23 @@ test('an exhausted Groq quota moves the turn to Gemini, not to the stub', async 
     gemini.close();
   }
 });
+
+test('LLM_MODEL does not leak onto the provider that falls through to', async () => {
+  // It did: LLM_MODEL=openai/gpt-oss-20b was sent to Gemini too, which answered
+  // 404, so the chain fell past Gemini to the stub.
+  const { modelFor } = await import('../src/agent/providers.js');
+  const savedModel = process.env.LLM_MODEL;
+  const savedProvider = process.env.LLM_PROVIDER;
+  process.env.LLM_MODEL = 'openai/gpt-oss-20b';
+  process.env.LLM_PROVIDER = 'groq';
+  try {
+    assert.equal(modelFor('groq'), 'openai/gpt-oss-20b', 'the configured provider uses LLM_MODEL');
+    assert.equal(modelFor('gemini'), 'gemini-2.0-flash', 'the fallback provider keeps its own default');
+    process.env.LLM_MODEL_GEMINI = 'gemini-2.5-flash';
+    assert.equal(modelFor('gemini'), 'gemini-2.5-flash', 'and can be set explicitly');
+  } finally {
+    if (savedModel === undefined) delete process.env.LLM_MODEL; else process.env.LLM_MODEL = savedModel;
+    if (savedProvider === undefined) delete process.env.LLM_PROVIDER; else process.env.LLM_PROVIDER = savedProvider;
+    delete process.env.LLM_MODEL_GEMINI;
+  }
+});

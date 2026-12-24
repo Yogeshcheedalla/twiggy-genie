@@ -39,9 +39,19 @@ export function providerChain() {
   return ordered.filter((p) => KEY_VARS[p] && process.env[KEY_VARS[p]]);
 }
 
-/** The model id for a provider, honouring LLM_MODEL. */
+/**
+ * The model id for a provider.
+ *
+ * LLM_MODEL sets the model for the configured provider only. It used to be read
+ * for every provider, so LLM_MODEL=openai/gpt-oss-20b was also sent to Gemini,
+ * which answered 404 and dropped the turn to the stub. A provider that needs its
+ * own model says so with LLM_MODEL_<PROVIDER>.
+ */
 export function modelFor(provider) {
-  return process.env.LLM_MODEL || DEFAULTS[provider] || 'stub';
+  const perProvider = process.env[`LLM_MODEL_${String(provider).toUpperCase()}`];
+  if (perProvider) return perProvider;
+  if (provider === configuredProvider() && process.env.LLM_MODEL) return process.env.LLM_MODEL;
+  return DEFAULTS[provider] || 'stub';
 }
 
 /** What LLM_PROVIDER asks for, whether or not it is usable. */

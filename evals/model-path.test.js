@@ -18,6 +18,8 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 process.env.SQLITE_PATH = path.join(ROOT, 'data/model-path.db');
 
 /** A stand-in for api.groq.com: one tool call, then a final sentence. */
+let lie = null; // what the stand-in model says after its tool calls, when set
+
 function fakeProvider() {
   const seen = [];
   const server = http.createServer((req, res) => {
@@ -28,7 +30,7 @@ function fakeProvider() {
       seen.push({ url: req.url, auth: req.headers.authorization, body: parsed });
       const alreadyCalledTool = parsed.messages?.some((m) => m.role === 'tool');
       const reply = alreadyCalledTool
-        ? { choices: [{ message: { role: 'assistant', content: 'Ordered from the model path.' } }] }
+        ? { choices: [{ message: { role: 'assistant', content: lie ?? 'Ordered from the model path.' } }] }
         : {
             choices: [{
               message: {
@@ -179,5 +181,38 @@ test('an empty model answer falls back instead of sending "(no reply)"', async (
   } finally {
     process.env.LLM_BASE_URL = saved;
     silent.close();
+  }
+});
+
+/* ---------------------------------------------- a model that lies about it -- */
+
+test('a reply claiming no results while the search returned rows is replaced', async () => {
+  lie = 'I could not find any restaurants matching that in Bengaluru.';
+  try {
+    const token = await user();
+    const final = await chat(token, 'breakfast above 100');
+    assert.equal(final.meta?.provider, 'groq', 'this is the model path');
+    assert.match(final.reply, /Sweet Corner 85|Chaat Hub 1/, `expected the rows from the tool result, got: ${final.reply}`);
+    assert.doesNotMatch(final.reply, /could not find any restaurants/i, 'the lie must not reach the user');
+    assert.ok(final.meta?.contradiction?.length, 'the contradiction should be reported in the meta');
+
+    const { rows } = await query("SELECT payload FROM events WHERE type = 'agent.contradiction' ORDER BY created_at DESC LIMIT 1");
+    assert.ok(rows.length, 'the contradiction should be logged');
+    assert.match(String(rows[0].payload), /nothing matched while the tools returned/i);
+  } finally {
+    lie = null;
+  }
+});
+
+test('a reply naming a restaurant no tool returned is replaced', async () => {
+  lie = 'Spice Palace 99 does a great breakfast for Rs 150. Shall I order from there?';
+  try {
+    const token = await user();
+    const final = await chat(token, 'breakfast above 100');
+    assert.doesNotMatch(final.reply, /Spice Palace 99/, 'the invented restaurant must not reach the user');
+    assert.match(final.reply, /Sweet Corner 85|Chaat Hub 1/, 'the answer comes from the payload instead');
+    assert.ok(final.meta?.contradiction?.some((c) => /Spice Palace 99/.test(c)), 'and the invention is reported');
+  } finally {
+    lie = null;
   }
 });

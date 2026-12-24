@@ -110,6 +110,27 @@ export function estimateCost(model, usage) {
 
 /* --------------------------------------------------------------- Gemini ---- */
 
+/**
+ * Gemini's function declarations take an OpenAPI subset, and reject keywords it
+ * does not know - `additionalProperties` among them, which every one of our tool
+ * schemas sets to false. It answered 400 and the turn fell past Gemini to the
+ * stub until this was stripped.
+ */
+export function geminiSchema(schema) {
+  if (Array.isArray(schema)) return schema.map(geminiSchema);
+  if (!schema || typeof schema !== 'object') return schema;
+  const out = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === 'additionalProperties' || key === '$schema') continue;
+    if (key === 'properties' && value && typeof value === 'object') {
+      out.properties = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, geminiSchema(v)]));
+      continue;
+    }
+    out[key] = key === 'items' || key === 'anyOf' || key === 'oneOf' || key === 'allOf' ? geminiSchema(value) : value;
+  }
+  return out;
+}
+
 async function callGemini({ messages, tools, temperature }) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error('GEMINI_API_KEY is not set');
@@ -126,7 +147,7 @@ async function callGemini({ messages, tools, temperature }) {
     systemInstruction: system ? { parts: [{ text: system }] } : undefined,
     generationConfig: { temperature: temperature ?? 0.3 },
     tools: tools?.length
-      ? [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })) }]
+      ? [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parameters: geminiSchema(t.parameters) })) }]
       : undefined,
   };
   const base = process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta';

@@ -281,3 +281,19 @@ test('LLM_MODEL does not leak onto the provider that falls through to', async ()
     delete process.env.LLM_MODEL_GEMINI;
   }
 });
+
+test('the tool schema sent to Gemini drops what Gemini rejects', async () => {
+  // Gemini answered 400 "Unknown name additionalProperties" and the turn fell to
+  // the stub, so the chain looked wired and did nothing.
+  const { geminiSchema } = await import('../src/agent/providers.js');
+  const { TOOL_SPECS } = await import('../src/agent/tools.js');
+  const cleaned = geminiSchema(TOOL_SPECS[0].parameters);
+  const asText = JSON.stringify(cleaned);
+  assert.doesNotMatch(asText, /additionalProperties/, 'the keyword Gemini rejects must be gone');
+  assert.equal(cleaned.type, 'object');
+  assert.ok(Object.keys(cleaned.properties ?? {}).length > 0, 'the properties survive');
+  assert.ok(Array.isArray(cleaned.required), 'and so does required');
+  for (const tool of TOOL_SPECS) {
+    assert.doesNotMatch(JSON.stringify(geminiSchema(tool.parameters)), /additionalProperties/);
+  }
+});

@@ -84,7 +84,8 @@ locally, in a container, and on a serverless host.
 ### The provider-agnostic agent
 
 One loop, two brains. `LLM_PROVIDER=stub` is a deterministic planner over the same tools;
-`gemini`, `groq` and `openrouter` drive the same tools with real tool calling. The stub
+`groq` and `gemini` drive the same tools with real tool calling, groq first and gemini as
+the fallback when groq is rate-limited. The stub
 gives the eval a stable baseline - a change in the numbers is a change in the system, not
 the model's mood - and sets a floor: if a real model scores worse than the stub, the prompt
 or the tool descriptions are wrong.

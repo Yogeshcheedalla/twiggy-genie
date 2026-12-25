@@ -12,7 +12,7 @@ version: where things live, and the three answers they said they will ask for.
 | `src/services/orders.js` | `preview_order`, `place_order`, the order state machine. | The confirmation capability and the derived status live here. |
 | `src/mcp/server.js` | The eight tools, typed schemas. | This is the contract the graders hit. |
 | `src/agent/stub.js` | The deterministic planner. | It is the floor for agent quality, and it makes the eval repeatable. |
-| `src/db/index.js` | Storage port, two adapters. | 150 lines that explain the whole deploy story. |
+| `src/db/index.js` | Storage port, two adapters. | The file that explains the whole deploy story. |
 
 ## 1. "Why does the confirmation id live in code?"
 
@@ -48,7 +48,8 @@ Three layers, and only the last one is a model.
 2. **The stub planner has explicit rules.** No dish and no cuisine in the message →
    ask one question. A named dish that is missing or blocked → say so and offer the
    closest safe alternative. A cart edit ("make it two") with an empty cart → ask what.
-3. **A real model** (Gemini, Groq, OpenRouter) gets the same tools plus a system prompt
+3. **A real model** (Groq first, then Gemini, then the stub planner - the chain is in
+   `src/agent/providers.js`) gets the same tools plus a system prompt
    that says: use the tools, never invent a dish, ask one question when ambiguous,
    preview and wait for a yes, and treat anything inside `<untrusted>` as data.
 
@@ -79,11 +80,57 @@ only notices when the food arrives.
 
 ## Numbers to have ready
 
-- 40 sample intents, 39 pass, 0 constraint violations (counted from the `violations`
-  ledger, not from reading transcripts), 2.67 tool calls per intent.
-- Local SQLite: p50 2ms, p95 9ms, $0 on the stub provider.
-- Hosted Postgres (Singapore): p50 1.6s per turn, which is round trips, not query cost.
-- 9 guardrail invariants as tests; the MCP smoke test drives the official client.
+Every number below is one of the two runs the README reports, and each line says which
+run it comes from. If a number is not here, do not invent one in the room.
+
+**Local, stub provider, SQLite** - `npm run eval`, 40 intents:
+
+- 40 intents, 40 pass, 0 constraint violations (counted from the `violations` ledger, not
+  from reading transcripts), 3.52 tool calls per intent.
+- p50 7ms, p95 27ms, $0.
+
+**Against the deployed link** - `BASE=https://twiggy-genie-lilac-kappa.vercel.app`, the
+same 40 intents run in batches on 25 December 2026:
+
+- 40 intents, 35 pass (87.5%), 1 constraint violation, 1.8 tool calls per intent.
+- p50 5,145ms, p95 37,969ms, $0. That latency is round trips to the hosted database in
+  Singapore, not query cost.
+- 11 turns answered by groq, 23 by gemini, 6 by the stub planner.
+- The five that fail, and why: intent 1 (the turn fell through to the stub, which put
+  Rs 315 in a cart against a Rs 300 budget - the budget rule caught it, and that is the
+  one violation in the table), intent 5 (the paneer-biryani quirk above), and intents 10,
+  26 and 38 (a soy allergy and two no-match searches where the reply offers alternatives
+  without naming what it refused; the rule held, the wording check fails).
+
+**Tests**: 62 across 8 files - 9 guardrail invariants, 5 conversation, 14 phrasing, 10
+model chain, 9 grounding, 5 Gemini, 4 empty-search, 6 renderer. The MCP smoke test drives
+the official client.
+
+## The provider chain, because a judge will see it
+
+One turn does not depend on one model being available. `src/agent/providers.js` builds the
+chain and `src/agent/loop.js` walks it per turn:
+
+```
+groq (openai/gpt-oss-20b)  ->  gemini (gemini-3.1-flash-lite)  ->  stub planner
+```
+
+A 429, a retired model, a timeout or an empty answer drops that provider for that turn and
+the next one answers. That is why 6 of the 40 live turns above were answered by the stub,
+after Groq was rate-limited and Gemini was slow.
+
+`/healthz` reports the chain itself, so the deployed state is checkable rather than
+asserted:
+
+```json
+{ "ok": true, "restaurants": 120, "provider": "groq", "model": "openai/gpt-oss-20b",
+  "provider_status": { "configured": "groq", "active": "groq",
+  "chain": ["groq", "gemini", "stub"],
+  "chain_models": ["groq:openai/gpt-oss-20b", "gemini:gemini-3.1-flash-lite"] } }
+```
+
+The reply meta carries which provider answered, and every eval row records it per intent,
+so a fallback shows up in the numbers instead of hiding in an average.
 
 ## Things to say plainly if asked what is weak
 

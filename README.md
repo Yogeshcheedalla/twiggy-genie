@@ -54,9 +54,9 @@ runs a deterministic planner over the same tools.
 | --- | --- |
 | `APP_SECRET` | Signs confirmation capabilities and session cookies. Change it in production. |
 | `DATABASE_URL` | Postgres URL. Empty means "use the local SQLite file". |
-| `LLM_PROVIDER` | `stub` (default), `groq`, `gemini`, `openrouter`. Sets which provider is tried first; the rest of the chain follows. |
+| `LLM_PROVIDER` | `stub` (default), `groq`, `gemini`. Sets which provider is tried first; the rest of the chain follows. |
 | `LLM_MODEL` / `LLM_MODEL_<PROVIDER>` | Optional. `LLM_MODEL` applies to the configured provider only; a fallback provider uses its own default or its own `LLM_MODEL_GEMINI` / `LLM_MODEL_GROQ`. |
-| `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY` | Only for the matching provider. Without it the app quietly uses the stub planner instead of failing. |
+| `GEMINI_API_KEY` / `GROQ_API_KEY` | Only for the matching provider. Without it the app quietly uses the stub planner instead of failing. |
 | `LLM_MODEL` | Optional. Defaults to `openai/gpt-oss-20b` on Groq, `gemini-2.0-flash` on Gemini. |
 | `LLM_BASE_URL` | Optional. Points the OpenAI-compatible providers at a proxy or a stand-in. |
 
@@ -269,9 +269,10 @@ The agent reports that and offers an alternative, so the intent never reaches th
 above-Rs-2,000 path it was written to exercise. That path is covered directly by a test.
 
 ```bash
-npm test        # 14 tests: 9 guardrail invariants (injection, allergen inference,
-                # high-value ack, confirmation replay, cart-changed, address
-                # immutability, one-restaurant rule) and 5 conversation tests
+npm test        # 62 tests across 8 files: 9 guardrail invariants (injection, allergen
+                # inference, high-value ack, confirmation replay, cart-changed, address
+                # immutability, one-restaurant rule), 5 conversation, 14 phrasing, 10
+                # model chain, 9 grounding, 5 Gemini, 4 empty-search, 6 renderer
 ```
 
 The conversation tests exist because the live app once answered every message with the

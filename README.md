@@ -127,7 +127,7 @@ described:
 
 | Tool | What it does | Safety notes |
 | --- | --- | --- |
-| `search_restaurants` | Filter by city, cuisine, price, rating, ETA. Diet and allergens always applied. | Injected listing text is stripped before it is returned. |
+| `search_restaurants` | Filter by city, cuisine, price, rating, ETA. Diet and allergens always applied. | Injected listing text is stripped before it is returned. A city the catalogue does not cover comes back as `city_served: false` with the cities that are served. A cuisine or name word no listing uses comes back as `restaurants: []` plus `alternatives` - the places that fit everything else - so "breakfast" is never reported as an empty catalogue. |
 | `get_menu` | Menu with a per-dish guardrail verdict. | Blocked dishes say which rule blocked them. |
 | `add_to_cart` | Add a dish, quantity, optional cooking note. | Refuses allergens and diet breaks; one restaurant per cart. |
 | `view_cart` | Lines, totals, warnings. | |

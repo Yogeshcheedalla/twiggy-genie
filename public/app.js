@@ -1,5 +1,7 @@
 /* Twiggy Genie UI. No framework, no build step: fetch, DOM, one SSE reader. */
 
+import { renderMarkdown } from './markdown.js';
+
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, cls, text) => {
   const node = document.createElement(tag);
@@ -118,7 +120,14 @@ function addMessage(role, text) {
   const wrap = el('div', `msg ${role}`);
   wrap.append(el('div', 'who', role === 'user' ? 'You' : 'G'));
   const bubble = el('div', 'bubble');
-  bubble.textContent = text;
+  // The model answers in markdown. Render it for the assistant; the user's own
+  // words are shown exactly as typed.
+  if (role === 'assistant') {
+    bubble.classList.add('md');
+    bubble.innerHTML = renderMarkdown(text);
+  } else {
+    bubble.textContent = text;
+  }
   wrap.append(bubble);
   $('#thread').append(wrap);
   $('#thread').scrollTop = $('#thread').scrollHeight;

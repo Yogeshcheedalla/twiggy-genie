@@ -132,38 +132,95 @@ export function geminiSchema(schema) {
   return out;
 }
 
-async function callGemini({ messages, tools, temperature }) {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error('GEMINI_API_KEY is not set');
-  const model = modelFor('gemini');
+/**
+ * Build the Gemini conversation.
+ *
+ * A tool round has to be a model turn carrying the functionCall followed by a
+ * user turn carrying the matching functionResponse. The first version sent the
+ * assistant turn as empty text and the tool result as a plain string, so Gemini
+ * was asked to continue a conversation where the call it was answering was not
+ * there.
+ */
+export function geminiContents(messages) {
+  const contents = [];
+  for (const message of messages) {
+    if (message.role === 'system') continue;
+    if (message.role === 'assistant' && message.tool_calls?.length) {
+      contents.push({
+        role: 'model',
+        // thoughtSignature comes back on the part and has to go out again on the
+        // same part, or Gemini rejects the next request outright.
+        parts: message.tool_calls.map((call) => {
+          const part = { functionCall: { name: call.name, args: call.arguments ?? {} } };
+          if (call.signature) part.thoughtSignature = call.signature;
+          return part;
+        }),
+      });
+      continue;
+    }
+    if (message.role === 'tool') {
+      const part = { functionResponse: { name: message.name, response: { result: message.text ?? '' } } };
+      const last = contents.at(-1);
+      if (last?.role === 'user' && last.parts?.some((p) => p.functionResponse)) last.parts.push(part);
+      else contents.push({ role: 'user', parts: [part] });
+      continue;
+    }
+    const text = String(message.text ?? '');
+    if (!text) continue;
+    contents.push({ role: message.role === 'assistant' ? 'model' : 'user', parts: [{ text }] });
+  }
+  return contents;
+}
+
+/** The Gemini request body. Exported so the shape can be tested without a key. */
+export function geminiBody({ messages, tools, temperature }) {
   const system = messages.filter((m) => m.role === 'system').map((m) => m.text).join('\n\n');
-  const contents = messages
-    .filter((m) => m.role !== 'system')
-    .map((m) => ({
-      role: m.role === 'assistant' ? 'model' : m.role === 'tool' ? 'user' : 'user',
-      parts: m.role === 'tool' ? [{ text: `TOOL RESULT (${m.name}): ${m.text}` }] : [{ text: m.text }],
-    }));
-  const body = {
-    contents,
+  return {
+    contents: geminiContents(messages),
     systemInstruction: system ? { parts: [{ text: system }] } : undefined,
     generationConfig: { temperature: temperature ?? 0.3 },
     tools: tools?.length
       ? [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parameters: geminiSchema(t.parameters) })) }]
       : undefined,
   };
-  const base = process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta';
+}
+
+async function postGemini(body, { key, model, base, timeoutMs }) {
   const res = await fetch(`${base}/models/${model}:generateContent?key=${key}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(Number(process.env.LLM_TIMEOUT_MS || 30000)),
+    signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!res.ok) throw new Error(`gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  const json = await res.json();
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 300);
+    const error = new Error(`gemini ${res.status}: ${detail}`);
+    error.status = res.status;
+    error.detail = detail;
+    throw error;
+  }
+  return res.json();
+}
+
+async function callGemini({ messages, tools, temperature }) {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error('GEMINI_API_KEY is not set');
+  const model = modelFor('gemini');
+  const base = process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta';
+  const timeoutMs = Number(process.env.LLM_TIMEOUT_MS || 30000);
+
+  const json = await postGemini(geminiBody({ messages, tools, temperature }), { key, model, base, timeoutMs });
+
   const parts = json.candidates?.[0]?.content?.parts ?? [];
   const tool_calls = parts
     .filter((p) => p.functionCall)
-    .map((p, i) => ({ id: `call_${i}`, name: p.functionCall.name, arguments: p.functionCall.args ?? {} }));
+    .map((p, i) => ({
+      id: `call_${i}`,
+      name: p.functionCall.name,
+      arguments: p.functionCall.args ?? {},
+      // Kept so the next step can send the call back the way Gemini expects it.
+      ...(p.thoughtSignature ? { signature: p.thoughtSignature } : {}),
+    }));
   const text = parts.filter((p) => p.text).map((p) => p.text).join('');
   const usage = { input: json.usageMetadata?.promptTokenCount ?? 0, output: json.usageMetadata?.candidatesTokenCount ?? 0 };
   return { text, tool_calls, usage };

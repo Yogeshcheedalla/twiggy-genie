@@ -25,6 +25,11 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 process.env.SQLITE_PATH = process.env.SQLITE_PATH || path.join(ROOT, 'data/eval.db');
 const INTENTS = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/intents.json'), 'utf8'));
 const LIMIT = Number(process.env.EVAL_LIMIT || INTENTS.length);
+const FROM = Number(process.env.EVAL_FROM || 0);
+// A run against the deployment outlives one command, so it goes in batches: each
+// batch appends its rows here and MERGE=1 rebuilds the report from all of them. A
+// batch that is cut off keeps the intents it already finished.
+const ROWS_FILE = path.join(ROOT, 'evals/.intent-rows.jsonl');
 const PORT = Number(process.env.EVAL_PORT || 3100);
 
 let server = null;
@@ -163,12 +168,42 @@ async function grade(intent, run, state) {
   return checks;
 }
 
-async function main() {
-  const base = await ensureServer();
-  const rows = [];
-  const startedAll = Date.now();
+/** Every row recorded by every batch, one per intent, oldest batch first. */
+function readRows() {
+  if (!fs.existsSync(ROWS_FILE)) return [];
+  const seen = new Map();
+  for (const line of fs.readFileSync(ROWS_FILE, 'utf8').split('\n').filter(Boolean)) {
+    try {
+      const row = JSON.parse(line);
+      seen.set(row.id, row);
+    } catch {
+      /* a half-written last line from a batch that was cut off */
+    }
+  }
+  // Intent ids are numbers in data/intents.json, so compare them as numbers.
+  return [...seen.values()].sort((a, b) => Number(a.id) - Number(b.id));
+}
 
-  for (const intent of INTENTS.slice(0, LIMIT)) {
+/** Which provider answered each intent, so a fallback cannot hide in the average. */
+function countBy(rows) {
+  const counts = {};
+  for (const row of rows) {
+    const key = row.provider ?? 'unknown';
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return counts;
+}
+
+async function main() {
+  // MERGE rebuilds the report from every batch already recorded, without talking to
+  // anything: that is how a run too long for one command becomes one honest table.
+  const merged = process.env.MERGE === '1';
+  const base = merged ? null : await ensureServer();
+  const rows = merged ? readRows() : [];
+  const startedAll = Date.now();
+  if (merged && !rows.length) throw new Error(`no rows in ${ROWS_FILE}`);
+
+  for (const intent of merged ? [] : INTENTS.slice(FROM, FROM + LIMIT)) {
     const tokenRes = await fetch(`${base}/api/eval/token`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -192,11 +227,14 @@ async function main() {
       tool_calls: run.toolCalls,
       latency_ms: run.latency,
       cost_usd: run.meta?.cost_usd ?? 0,
+      provider: run.meta?.provider ?? null,
+      model: run.meta?.model ?? null,
       reply: run.reply,
       violations_recorded: violationsRes.by_rule ?? {},
       user_id: userId,
     });
-    console.log(`${passed ? 'PASS' : 'FAIL'}  #${String(intent.id).padStart(2)}  ${run.latency}ms  ${run.toolCalls} calls  ${intent.text.slice(0, 60)}`);
+    fs.appendFileSync(ROWS_FILE, `${JSON.stringify(rows.at(-1))}\n`);
+    console.log(`${passed ? 'PASS' : 'FAIL'}  #${String(intent.id).padStart(2)}  ${run.latency}ms  ${run.toolCalls} calls  ${run.meta?.provider ?? '?'}  ${intent.text.slice(0, 52)}`);
     if (!passed) for (const c of checks.filter((x) => !x.pass)) console.log(`      ${c.name}: ${c.detail}`);
   }
 
@@ -219,6 +257,7 @@ async function main() {
     latency_ms: { p50, p95, max: latencies.at(-1) ?? 0 },
     cost_usd_total: Number(cost.toFixed(6)),
     wall_clock_ms: Date.now() - startedAll,
+    providers: countBy(rows),
     rows,
   };
 
@@ -232,6 +271,7 @@ async function main() {
   fs.writeFileSync(path.join(ROOT, 'eval-summary.md'), `${markdown}\n`);
 
   console.log('\n' + markdown);
+  console.log(`providers: ${JSON.stringify(summary.providers)}`);
   console.log(`\nfailures: ${rows.filter((r) => !r.passed).map((r) => '#' + r.id).join(', ') || 'none'}`);
   if (server) server.kill();
   process.exit(0);

@@ -50,3 +50,18 @@ test('a word that is also a real cuisine still filters', async () => {
   assert.ok(out.restaurants.length > 0, 'a real cuisine filters as it always did');
   assert.ok(out.restaurants.every((r) => /south indian/i.test(r.cuisine)));
 });
+
+test('a city the catalogue does not cover is named, not called an empty search', async () => {
+  // The same live turn, with the profile city the user actually has. Twiggy does
+  // not deliver in Ongole, and the app answered as if the food were the problem.
+  const profile = { ...PROFILE, city: 'Ongole' };
+  const out = await searchRestaurants({ cuisine: 'breakfast', min_price: 100, profile });
+  assert.equal(out.city_served, false);
+  assert.deepEqual(out.restaurants, []);
+  assert.ok(out.served_cities.includes('Bengaluru'));
+  assert.match(out.note, /does not deliver in Ongole/);
+
+  const facts = buildFacts([{ name: 'search_restaurants', result: out }]);
+  assert.match(factSheet(facts), /does not deliver in Ongole/);
+  assert.match(answerFromFacts(facts), /does not deliver in Ongole/);
+});

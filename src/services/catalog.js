@@ -87,6 +87,22 @@ export async function searchRestaurants(options = {}) {
   const params = [];
   const cityName = normaliseCity(city);
   if (cityName) {
+    // A city the catalogue does not cover is not an empty search. "No breakfast
+    // options above Rs 100" was the answer for a user in Ongole, which Twiggy
+    // does not deliver to at all, and it reads as if the food were the problem.
+    const { rows: coverage } = await query('SELECT COUNT(*) AS n FROM restaurants WHERE LOWER(city) = ?', [cityName.toLowerCase()]);
+    if (!Number(coverage[0]?.n)) {
+      const { rows: served } = await query('SELECT DISTINCT city FROM restaurants ORDER BY city');
+      const cities = served.map((row) => row.city);
+      return {
+        restaurants: [],
+        count: 0,
+        city_served: false,
+        served_cities: cities,
+        applied_filters: { city: cityName, cuisine, text: searchText, max_price, min_price, min_rating, max_eta_minutes, diet, exclude_allergens },
+        note: `Twiggy does not deliver in ${cityName} yet. It serves ${cities.join(', ')}.`,
+      };
+    }
     filters.push('LOWER(city) = ?');
     params.push(cityName.toLowerCase());
   }

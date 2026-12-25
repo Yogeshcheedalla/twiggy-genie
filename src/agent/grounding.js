@@ -25,6 +25,9 @@ export function buildFacts(calls = []) {
   const cartLines = [];
   const errors = [];
   const counts = { searches: 0, search_rows: 0, alternatives: 0, menus: 0, menu_dishes: 0 };
+  // A city the catalogue does not cover. Recorded separately from an empty
+  // search, because the answer to the user is different in kind.
+  const unserved = [];
 
   // alternativeFor is set when the row came back only because a cuisine or name
   // word in the request matched nothing: the place fits everything else.
@@ -54,6 +57,7 @@ export function buildFacts(calls = []) {
     switch (call?.name) {
       case 'search_restaurants': {
         counts.searches += 1;
+        if (result.city_served === false) unserved.push({ city: result.applied_filters?.city ?? null, served: result.served_cities ?? [] });
         const rows = result.restaurants ?? [];
         counts.search_rows += rows.length;
         for (const row of rows) rememberRestaurant(row);
@@ -106,6 +110,7 @@ export function buildFacts(calls = []) {
   }
 
   return {
+    unserved,
     restaurants: [...restaurants.values()],
     dishes: [...dishes.values()],
     cartLines,
@@ -128,6 +133,10 @@ export function factsAreEmpty(facts) {
  * this turn, and the prompt says so in as many words.
  */
 export function factSheet(facts) {
+  if (facts.unserved?.length) {
+    const { city, served } = facts.unserved.at(-1);
+    return `TOOL RESULT THIS TURN: Twiggy does not deliver in ${city ?? 'that city'} yet. The catalogue covers ${served.join(', ')}. There are no restaurants to offer in ${city ?? 'that city'}; say so plainly and name the cities Twiggy does serve. Do not offer a restaurant anywhere else as if it were nearby.`;
+  }
   if (factsAreEmpty(facts)) {
     return 'TOOL RESULTS THIS TURN: none yet. You have no facts. Call a tool before you state anything about a restaurant, a dish, a price or an ETA.';
   }
@@ -205,6 +214,10 @@ export function contradictions(reply, facts) {
  * payload, so it cannot be wrong about what the tools returned.
  */
 export function answerFromFacts(facts, { city } = {}) {
+  if (facts.unserved?.length) {
+    const { city: where, served } = facts.unserved.at(-1);
+    return `Twiggy does not deliver in ${where ?? city ?? 'that city'} yet. It serves ${served.join(', ')}.`;
+  }
   if (facts.orders.length) {
     const order = facts.orders.at(-1);
     return `Ordered. ${order.code}${order.restaurant ? ` from ${order.restaurant}` : ''}${order.total ? `, ${rupee(order.total)}` : ''}.`;

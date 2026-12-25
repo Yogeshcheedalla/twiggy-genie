@@ -94,3 +94,27 @@ test('a model that rejects thinkingConfig is asked again without it', async () =
     server.close();
   }
 });
+
+test('a model id meant for one provider is never sent to another', async () => {
+  const { modelFor } = await import('../src/agent/providers.js');
+  const saved = { provider: process.env.LLM_PROVIDER, model: process.env.LLM_MODEL, gemini: process.env.LLM_MODEL_GEMINI };
+  try {
+    process.env.LLM_PROVIDER = 'gemini';
+    process.env.LLM_MODEL = 'openai/gpt-oss-20b';
+    assert.equal(modelFor('gemini'), 'gemini-3.1-flash-lite', 'a Groq id is not a Gemini model');
+
+    process.env.LLM_PROVIDER = 'groq';
+    assert.equal(modelFor('groq'), 'openai/gpt-oss-20b', 'the configured provider still gets its own id');
+
+    process.env.LLM_PROVIDER = 'gemini';
+    process.env.LLM_MODEL = 'gemini-3.1-flash-lite';
+    assert.equal(modelFor('gemini'), 'gemini-3.1-flash-lite');
+
+    process.env.LLM_MODEL_GEMINI = 'gemini-3.5-flash';
+    assert.equal(modelFor('gemini'), 'gemini-3.5-flash', 'an explicit per-provider id wins');
+  } finally {
+    for (const [key, value] of Object.entries({ LLM_PROVIDER: saved.provider, LLM_MODEL: saved.model, LLM_MODEL_GEMINI: saved.gemini })) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});

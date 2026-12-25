@@ -43,17 +43,38 @@ export function providerChain() {
 }
 
 /**
+ * What a model id looks like for each provider, so one provider's id is never
+ * sent to another.
+ */
+const MODEL_SHAPE = {
+  gemini: /^gemini/,
+  groq: /\//,
+  openrouter: /\//,
+};
+
+/**
  * The model id for a provider.
  *
- * LLM_MODEL sets the model for the configured provider only. It used to be read
- * for every provider, so LLM_MODEL=openai/gpt-oss-20b was also sent to Gemini,
- * which answered 404 and dropped the turn to the stub. A provider that needs its
- * own model says so with LLM_MODEL_<PROVIDER>.
+ * LLM_MODEL sets the model for the configured provider only, and only when the
+ * id could belong to that provider. Both halves matter: LLM_MODEL used to be read
+ * for every provider, so LLM_MODEL=openai/gpt-oss-20b was sent to Gemini, which
+ * answered 404; and it was still read for the configured provider when that
+ * provider was Gemini, so setting LLM_PROVIDER=gemini called Gemini with a Groq
+ * model name. A provider that needs its own model says so with
+ * LLM_MODEL_<PROVIDER>.
  */
 export function modelFor(provider) {
   const perProvider = process.env[`LLM_MODEL_${String(provider).toUpperCase()}`];
   if (perProvider) return perProvider;
-  if (provider === configuredProvider() && process.env.LLM_MODEL) return process.env.LLM_MODEL;
+  const configured = process.env.LLM_MODEL;
+  // Only a positive mismatch is refused: an id that plainly belongs to a
+  // different provider. An id that looks like nothing in particular is left
+  // alone, so a test double or a proxy's own name still works.
+  const belongsToAnother = configured
+    ? Object.entries(MODEL_SHAPE).some(([other, shape]) => other !== provider && shape.test(configured))
+    : false;
+  const fits = configured && !belongsToAnother;
+  if (provider === configuredProvider() && fits) return configured;
   return DEFAULTS[provider] || 'stub';
 }
 

@@ -331,7 +331,7 @@ chain - the configured provider first, then the others that have a key, then the
 planner - and `src/agent/loop.js` walks it per turn:
 
 ```
-groq (openai/gpt-oss-20b)  ->  gemini (gemini-3.8-flash)  ->  stub planner
+groq (openai/gpt-oss-20b)  ->  gemini (gemini-3.1-flash-lite)  ->  stub planner
 ```
 
 A 429, a retired model, a timeout or an empty answer drops that provider for that turn and
@@ -341,7 +341,7 @@ with the reason it was dropped, and `/healthz` reports the chain itself:
 ```json
 { "provider_status": { "configured": "groq", "active": "groq",
   "chain": ["groq", "gemini", "stub"],
-  "chain_models": ["groq:openai/gpt-oss-20b", "gemini:gemini-3.8-flash"] } }
+  "chain_models": ["groq:openai/gpt-oss-20b", "gemini:gemini-3.1-flash-lite"] } }
 ```
 
 Two rules the chain keeps: it will not re-run a turn on another model after a tool has

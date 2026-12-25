@@ -8,8 +8,10 @@
  * SDK drift, and it is obvious in the walkthrough what actually goes over the wire.
  */
 const DEFAULTS = {
-  // gemini-2.0-flash was retired: the API answers 404 and points at 3.8-flash.
-  gemini: 'gemini-3.8-flash',
+  // gemini-2.0-flash was retired: the API answers 404. 3.8-flash is current but
+  // took 31.7s to answer this prompt even with thinking off, so the fallback is
+  // the flash-lite model, measured at 0.9-5.3s per step on the same payload.
+  gemini: 'gemini-3.1-flash-lite',
   // Small, fast and cheap, with tool calling: a chat turn here is a handful of
   // tool calls, and gpt-oss-20b answers at roughly 1000 tokens a second.
   groq: 'openai/gpt-oss-20b',
@@ -180,9 +182,9 @@ export function geminiBody({ messages, tools, temperature, thinking = true }) {
     systemInstruction: system ? { parts: [{ text: system }] } : undefined,
     generationConfig: {
       temperature: temperature ?? 0.3,
-      // gemini-3.8-flash reasons before it answers, and this prompt is large:
-      // the turn was still going at 30 seconds. No thinking budget, or the
-      // fallback provider is slower than the stub it replaces.
+      // A thinking budget put this prompt past 30 seconds on 3.8-flash, so it
+      // is off here: the fallback provider is meant to answer, not to reason
+      // while the user waits.
       ...(thinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
     },
     tools: tools?.length

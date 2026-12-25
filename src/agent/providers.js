@@ -173,12 +173,18 @@ export function geminiContents(messages) {
 }
 
 /** The Gemini request body. Exported so the shape can be tested without a key. */
-export function geminiBody({ messages, tools, temperature }) {
+export function geminiBody({ messages, tools, temperature, thinking = true }) {
   const system = messages.filter((m) => m.role === 'system').map((m) => m.text).join('\n\n');
   return {
     contents: geminiContents(messages),
     systemInstruction: system ? { parts: [{ text: system }] } : undefined,
-    generationConfig: { temperature: temperature ?? 0.3 },
+    generationConfig: {
+      temperature: temperature ?? 0.3,
+      // gemini-3.8-flash reasons before it answers, and this prompt is large:
+      // the turn was still going at 30 seconds. No thinking budget, or the
+      // fallback provider is slower than the stub it replaces.
+      ...(thinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+    },
     tools: tools?.length
       ? [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parameters: geminiSchema(t.parameters) })) }]
       : undefined,
@@ -209,7 +215,18 @@ async function callGemini({ messages, tools, temperature }) {
   const base = process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta';
   const timeoutMs = Number(process.env.LLM_TIMEOUT_MS || 30000);
 
-  const json = await postGemini(geminiBody({ messages, tools, temperature }), { key, model, base, timeoutMs });
+  let json;
+  try {
+    json = await postGemini(geminiBody({ messages, tools, temperature, thinking: true }), { key, model, base, timeoutMs });
+  } catch (err) {
+    // A model that does not take thinkingConfig rejects it by name. That is not a
+    // reason to lose the turn, so ask again without it.
+    if (err.status === 400 && /thinking/i.test(err.detail ?? '')) {
+      json = await postGemini(geminiBody({ messages, tools, temperature, thinking: false }), { key, model, base, timeoutMs });
+    } else {
+      throw err;
+    }
+  }
 
   const parts = json.candidates?.[0]?.content?.parts ?? [];
   const tool_calls = parts

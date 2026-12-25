@@ -41,9 +41,56 @@ test('the system instruction is not sent as a conversation turn', () => {
   assert.ok(contents.every((c) => !String(c.parts?.[0]?.text ?? '').includes('You are Twiggy Genie')));
 });
 
-test('the request carries a schema Gemini accepts', () => {
+test('the request asks for no thinking budget and a schema Gemini accepts', () => {
   const body = geminiBody({ messages: TURN, tools: TOOL_SPECS, temperature: 0.2 });
+  assert.deepEqual(body.generationConfig.thinkingConfig, { thinkingBudget: 0 });
   assert.equal(body.generationConfig.temperature, 0.2);
   assert.doesNotMatch(JSON.stringify(body.tools), /additionalProperties/);
   assert.ok(body.systemInstruction.parts[0].text.includes('Twiggy Genie'));
+});
+
+test('a model that rejects thinkingConfig is asked again without it', async () => {
+  const bodies = [];
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const body = JSON.parse(raw || '{}');
+      bodies.push(body);
+      if (body.generationConfig?.thinkingConfig) {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'Unknown name "thinkingConfig": Cannot find field.' } }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: 'Two breakfast places, which one?' }] } }],
+        usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 6 },
+      }));
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+
+  const saved = {
+    provider: process.env.LLM_PROVIDER,
+    key: process.env.GEMINI_API_KEY,
+    base: process.env.GEMINI_BASE_URL,
+  };
+  process.env.LLM_PROVIDER = 'gemini';
+  process.env.GEMINI_API_KEY = 'test-key';
+  process.env.GEMINI_BASE_URL = `http://127.0.0.1:${server.address().port}/v1beta`;
+  try {
+    const { callModel } = await import('../src/agent/providers.js');
+    const reply = await callModel({ messages: TURN, tools: TOOL_SPECS, temperature: 0.2 }, 'gemini');
+    assert.equal(reply.text, 'Two breakfast places, which one?');
+    assert.equal(bodies.length, 2, 'one rejected request, then one accepted');
+    assert.ok(bodies[0].generationConfig.thinkingConfig, 'the first attempt asks for no thinking');
+    assert.equal(bodies[1].generationConfig.thinkingConfig, undefined, 'the retry drops the field');
+    assert.equal(bodies[1].contents[1].parts[0].functionCall.name, 'search_restaurants', 'and keeps the tool round intact');
+  } finally {
+    if (saved.provider === undefined) delete process.env.LLM_PROVIDER; else process.env.LLM_PROVIDER = saved.provider;
+    if (saved.key === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = saved.key;
+    if (saved.base === undefined) delete process.env.GEMINI_BASE_URL; else process.env.GEMINI_BASE_URL = saved.base;
+    server.close();
+  }
 });

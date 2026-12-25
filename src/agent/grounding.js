@@ -24,9 +24,11 @@ export function buildFacts(calls = []) {
   const orders = [];
   const cartLines = [];
   const errors = [];
-  const counts = { searches: 0, search_rows: 0, menus: 0, menu_dishes: 0 };
+  const counts = { searches: 0, search_rows: 0, alternatives: 0, menus: 0, menu_dishes: 0 };
 
-  const rememberRestaurant = (row) => {
+  // alternativeFor is set when the row came back only because a cuisine or name
+  // word in the request matched nothing: the place fits everything else.
+  const rememberRestaurant = (row, alternativeFor = null) => {
     if (!row?.name) return;
     const existing = restaurants.get(row.name);
     restaurants.set(row.name, {
@@ -38,6 +40,7 @@ export function buildFacts(calls = []) {
       rating: row.rating ?? existing?.rating ?? null,
       open_hours: row.open_hours ?? existing?.open_hours ?? null,
       opens_now: row.opens_now ?? existing?.opens_now ?? null,
+      alternative_for: alternativeFor ?? existing?.alternative_for ?? null,
     });
   };
 
@@ -54,6 +57,12 @@ export function buildFacts(calls = []) {
         const rows = result.restaurants ?? [];
         counts.search_rows += rows.length;
         for (const row of rows) rememberRestaurant(row);
+        const alternatives = result.alternatives ?? [];
+        if (alternatives.length) {
+          counts.alternatives += alternatives.length;
+          const term = result.applied_filters?.cuisine || result.applied_filters?.text || 'that word';
+          for (const row of alternatives) rememberRestaurant(row, String(term));
+        }
         break;
       }
       case 'get_menu': {
@@ -123,10 +132,19 @@ export function factSheet(facts) {
     return 'TOOL RESULTS THIS TURN: none yet. You have no facts. Call a tool before you state anything about a restaurant, a dish, a price or an ETA.';
   }
   const lines = ['TOOL RESULTS THIS TURN - these are the only facts you may use:'];
-  if (facts.restaurants.length) {
+  const matched = facts.restaurants.filter((r) => !r.alternative_for);
+  const alternatives = facts.restaurants.filter((r) => r.alternative_for);
+  if (matched.length) {
     lines.push('RESTAURANTS:');
-    for (const r of facts.restaurants) {
+    for (const r of matched) {
       lines.push(`- ${r.name} | cuisine ${r.cuisine ?? 'unknown'} | from ${rupee(r.cheapest_dish) ?? 'price unknown'} | ${r.eta_minutes ?? '?'} min | rating ${r.rating ?? '?'} | hours ${r.open_hours ?? 'unknown'}${r.opens_now === false ? ' | closed right now' : ''}`);
+    }
+  }
+  if (alternatives.length) {
+    const term = alternatives[0].alternative_for;
+    lines.push(`CLOSEST OPTIONS - no listing uses "${term}" as a cuisine or a name, so these do NOT match that word. They do fit the diet, the allergens, the price and the city. Offer them as what they are:`);
+    for (const r of alternatives) {
+      lines.push(`- ${r.name} | cuisine ${r.cuisine ?? 'unknown'} | from ${rupee(r.cheapest_dish) ?? 'price unknown'} | ${r.eta_minutes ?? '?'} min | rating ${r.rating ?? '?'}`);
     }
   }
   if (facts.dishes.length) {
@@ -144,7 +162,7 @@ export function factSheet(facts) {
   if (facts.orders.length) {
     lines.push('ORDERS:', ...facts.orders.map((o) => `- ${o.code}${o.status ? ` (${o.status})` : ''}${o.total ? ` ${rupee(o.total)}` : ''}`));
   }
-  lines.push(`COUNTS: ${facts.counts.search_rows} restaurant row(s) from ${facts.counts.searches} search(es), ${facts.counts.menu_dishes} available dish(es) from ${facts.counts.menus} menu(s).`);
+  lines.push(`COUNTS: ${facts.counts.search_rows} restaurant row(s) from ${facts.counts.searches} search(es)${facts.counts.alternatives ? `, ${facts.counts.alternatives} closest option(s) that do not match the word in the request` : ''}, ${facts.counts.menu_dishes} available dish(es) from ${facts.counts.menus} menu(s).`);
   return lines.join('\n');
 }
 
@@ -190,6 +208,15 @@ export function answerFromFacts(facts, { city } = {}) {
   if (facts.orders.length) {
     const order = facts.orders.at(-1);
     return `Ordered. ${order.code}${order.restaurant ? ` from ${order.restaurant}` : ''}${order.total ? `, ${rupee(order.total)}` : ''}.`;
+  }
+  const alternatives = facts.restaurants.filter((r) => r.alternative_for);
+  const matched = facts.restaurants.filter((r) => !r.alternative_for);
+  if (!matched.length && alternatives.length) {
+    const term = alternatives[0].alternative_for;
+    const list = alternatives.slice(0, 3)
+      .map((r) => `${r.name} (${r.cuisine ?? 'cuisine unknown'}, from ${rupee(r.cheapest_dish) ?? 'price unknown'}, ${r.eta_minutes ?? '?'} min)`)
+      .join('; ');
+    return `Nothing on Twiggy lists "${term}" as a cuisine or a name. These fit your budget and diet: ${list}. Which one?`;
   }
   if (facts.restaurants.length) {
     const list = facts.restaurants.slice(0, 3)

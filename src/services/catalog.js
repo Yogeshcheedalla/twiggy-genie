@@ -77,6 +77,9 @@ export async function searchRestaurants(options = {}) {
     exclude_allergens = null,
     open_only = true,
     limit = 10,
+    // Internal: the second pass, without the cuisine/name word that matched
+    // nothing. It must not recurse again.
+    relax_term = true,
   } = options;
 
   const searchText = text ?? textQuery;
@@ -105,8 +108,25 @@ export async function searchRestaurants(options = {}) {
   const { rows: restaurantRows } = await query(`SELECT * FROM restaurants ${where} ORDER BY rating DESC`, params);
 
   const restaurants = restaurantRows.map(rowToRestaurant);
+  const term = cuisine || searchText;
   if (!restaurants.length) {
-    return { restaurants: [], applied_filters: { city: cityName, cuisine, text: searchText, max_price, min_price, min_rating, max_eta_minutes, diet, exclude_allergens }, note: 'No restaurants matched those filters.' };
+    const applied = { city: cityName, cuisine, text: searchText, max_price, min_price, min_rating, max_eta_minutes, diet, exclude_allergens };
+    // A word the catalogue does not use ("breakfast" is a meal, not a cuisine)
+    // must not turn into "nothing matched" while places that fit the rest of the
+    // request exist. Ask again without the word and report both facts.
+    if (term && relax_term) {
+      const without = await searchRestaurants({ ...options, cuisine: null, text: null, query: null, relax_term: false });
+      if (without.restaurants?.length) {
+        return {
+          restaurants: [],
+          count: 0,
+          alternatives: without.restaurants,
+          applied_filters: applied,
+          note: `No listing uses "${term}" as a cuisine or a name. Without that word, ${without.count ?? without.restaurants.length} place(s) fit the rest of the request; they are in alternatives.`,
+        };
+      }
+    }
+    return { restaurants: [], applied_filters: applied, note: 'No restaurants matched those filters.' };
   }
 
   const ids = restaurants.map((r) => r.id);
@@ -162,6 +182,21 @@ export async function searchRestaurants(options = {}) {
 
   results.sort((a, b) => b._score - a._score || a.eta_minutes - b.eta_minutes);
   const trimmed = results.slice(0, Math.min(Number(limit) || 10, 25)).map(({ _score, ...rest }) => rest);
+
+  if (!trimmed.length && term && relax_term) {
+    const without = await searchRestaurants({ ...options, cuisine: null, text: null, query: null, relax_term: false });
+    if (without.restaurants?.length) {
+      return {
+        restaurants: [],
+        count: 0,
+        alternatives: without.restaurants,
+        applied_filters: {
+          city: cityName, cuisine, text: searchText, max_price, min_price, min_rating, max_eta_minutes, diet, exclude_allergens: allergens, open_only,
+        },
+        note: `No listing uses "${term}" as a cuisine or a name. Without that word, ${without.count ?? without.restaurants.length} place(s) fit the rest of the request; they are in alternatives.`,
+      };
+    }
+  }
 
   return {
     restaurants: trimmed,

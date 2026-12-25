@@ -1,0 +1,9 @@
+# The same person committed under two names before this file existed: "Twiggy Genie"
+# on the first 39 commits and "Cheedalla Yogesh" on the rest, both with the same
+# address. The rules say the commit history gets read, so the history should read as
+# one author. A .mailmap does that without rewriting any commit: git log, git shortlog
+# and the blame view all show the mapped name, and every commit keeps its SHA.
+#
+# The repo commits as Cheedalla Yogesh <cheedallayogesh05@gmail.com> from here on.
+Cheedalla Yogesh <cheedallayogesh05@gmail.com> <cheedallayogesh05@gmail.com>
+Cheedalla Yogesh <cheedallayogesh05@gmail.com> Twiggy Genie <cheedallayogesh05@gmail.com>

@@ -229,6 +229,7 @@ async function main() {
       cost_usd: run.meta?.cost_usd ?? 0,
       provider: run.meta?.provider ?? null,
       model: run.meta?.model ?? null,
+      base: base ?? null,
       reply: run.reply,
       violations_recorded: violationsRes.by_rule ?? {},
       user_id: userId,
@@ -269,6 +270,27 @@ async function main() {
     `| ${rows.length} | ${passed} | ${summary.task_success_rate}% | ${violationTotal} | ${summary.avg_tool_calls} | ${p50}ms | ${p95}ms | $${summary.cost_usd_total} |`,
   ].join('\n');
   fs.writeFileSync(path.join(ROOT, 'eval-summary.md'), `${markdown}\n`);
+
+  // The per-intent rows behind that table: which provider answered each intent, what it
+  // cost in time, and why a failure failed. A number nobody can check is a claim, and the
+  // five live failures in the README should be checkable one line at a time.
+  const cell = (value) => String(value ?? '').replace(/\s+/g, ' ').replace(/\|/g, '\\|');
+  const live = [
+    '# Live run, intent by intent',
+    '',
+    `${passed}/${rows.length} passed. Providers: ${Object.entries(summary.providers).map(([k, v]) => `${k} ${v}`).join(', ')}.`,
+    '',
+    '| Intent | Provider | Latency | Tool calls | Result |',
+    '| --- | --- | --- | --- | --- |',
+    ...rows.map((row) => {
+      const reasons = (row.checks ?? []).filter((c) => !c.pass).map((c) => `${c.name}: ${c.detail}`).join('; ');
+      const result = row.passed ? 'pass' : `FAIL - ${cell(reasons).slice(0, 220)}`;
+      return `| #${row.id} ${cell(row.text).slice(0, 64)} | ${row.provider ?? '?'} | ${row.latency_ms}ms | ${row.tool_calls} | ${result} |`;
+    }),
+    '',
+    `Run against ${process.env.BASE || [...new Set(rows.map((row) => row.base).filter(Boolean))].join(', ') || 'the batches recorded in evals/.intent-rows.jsonl'}.`,
+  ].join('\n');
+  fs.writeFileSync(path.join(ROOT, 'evals/live-report.md'), `${live}\n`);
 
   console.log('\n' + markdown);
   console.log(`providers: ${JSON.stringify(summary.providers)}`);

@@ -262,6 +262,10 @@ The five failures, and why - none of them is averaged away:
   in the cart, nothing ordered), but the reply offers alternatives without naming what
   it refused, which is the wording those three checks look for.
 
+The rows behind that table - provider, latency, tool calls and the failing check for each
+intent - are in `evals/live-report.md`, written by the same command, so the five failures
+above can be checked one line at a time rather than taken on trust.
+
 One intent is a dataset quirk worth stating rather than hiding: intent 5 says "order 10
 paneer biryanis" for a user in **Pune**, and the catalogue has no Biryani restaurant in
 Pune at all (its 20 are Chinese, Desserts, North Indian, South Indian and Street Food).

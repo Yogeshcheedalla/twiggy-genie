@@ -31,6 +31,24 @@ for Claude, ChatGPT, Gemini, our own Genie, or a `curl` script.
 
 Full design notes, trade-offs and known gaps: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 
+## Screenshots
+
+Both are the deployed app, captured on 26 December 2026 against
+https://twiggy-genie-lilac-kappa.vercel.app - not mockups, not a local build.
+
+![The chat answering with a table of three restaurants](docs/screenshots/chat-desktop.png)
+
+*Desktop. The model answered with a markdown pipe table; the bubble renders it as one
+line per restaurant - name, then cuisine, price and delivery time - instead of showing
+pipes. The tool trace above it is the two `search_restaurants` calls that produced the
+rows, so a reader can see the answer came from the catalogue and not from the model.*
+
+![The same answer at phone width](docs/screenshots/chat-phone.png)
+
+*390px, the width most of these orders will be placed at. The same rows stay readable
+because the table was converted to a list rather than shrunk: no horizontal scrolling
+inside the bubble.*
+
 ---
 
 ## Quick start

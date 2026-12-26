@@ -233,7 +233,13 @@ Bonus:
 ```bash
 npm run eval                        # against the local server, stub provider
 BASE=https://your-host npm run eval # against a deployed instance
+npm run eval:live                   # the whole 40 against the live link, batched, report rebuilt
 ```
+
+`npm run eval:live` is the one to run before a submission: it walks the 40 intents in
+batches of 8 against the deployed app (a single run outlives one command), then merges
+every recorded row into `eval-summary.md`, `eval-report.json` and `evals/live-report.md`.
+It does not touch the README - if the numbers move, that is a decision for a person.
 
 The harness drives the real HTTP surface - it asks for an eval token per intent, then
 talks to the agent, and grades the **outcome** (what ended up in the cart, what was

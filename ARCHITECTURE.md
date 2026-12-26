@@ -255,6 +255,10 @@ carries the whole list. Three details that are easy to get wrong and are handled
   and the check) and `evals/model-path.test.js` (the model path against a stand-in endpoint:
   tool calls, an empty answer, a lying answer, a quota fallback, a rejected schema).
 - `npm run eval` - the 40 scripted intents end to end, graded on outcome.
+- `npm run eval:live` - the same 40 against a deployment, in batches (`evals/live.sh`),
+  then the merge that rebuilds `eval-summary.md`, `eval-report.json` and
+  `evals/live-report.md`. One command, because a run against the hosted database outlives
+  a single shell command and the earlier attempt died halfway with nothing written down.
 - The budget guardrail has its own regression pair in `evals/guardrails.test.js`, written
   from the one failure the live run actually caught (intent #1): the arithmetic of a
   Rs 315 cart against a Rs 300 budget, and the preview that refuses it.

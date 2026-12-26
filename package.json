@@ -14,6 +14,7 @@
     "seed": "node scripts/seed.js",
     "setup": "node scripts/migrate.js && node scripts/seed.js",
     "eval": "node evals/run.js",
+    "eval:live": "sh evals/live.sh",
     "mcp:smoke": "node scripts/mcp-smoke.js",
     "test": "node --test evals/*.test.js"
   },

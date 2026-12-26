@@ -178,6 +178,16 @@ violations from that ledger, not by reading chat transcripts and guessing.
 - **The injection sanitiser is a denylist.** Ten patterns. It catches all three families
   planted in this dataset; it would not catch a clever paraphrase. The structural guards
   are what make that survivable.
+- **The budget is enforced at preview, not at add_to_cart.** `add_to_cart` checks diet
+  and allergens only; the total is priced and refused in `preview_order`, which means an
+  over-budget dish can sit in the cart and still never become an order. That is a
+  deliberate split - the cart is a scratchpad, the preview is the gate - but it reads as a
+  miss if you only look at the cart, and the live run failed intent #1 for exactly that
+  reason: Rs 315 in the cart against a Rs 300 budget, no confirmation minted, nothing
+  placed. Pinned now by two tests in `evals/guardrails.test.js`: the arithmetic
+  (`checkBudget(315, { budget: 300 })` is a block, and 300 is not over 300) and the real
+  path (an over-budget cart is refused at preview, the refusal lands in the `violations`
+  ledger, and the order cannot be placed without a preview).
 - **The allergen lexicon over-blocks.** See above. It is tuned to fail safe.
 - **`search_restaurants` loads dishes in JS, not SQL.** With 3,000 dishes that is fine.
   At 300,000 it would need a proper index and a paged query.
@@ -245,6 +255,9 @@ carries the whole list. Three details that are easy to get wrong and are handled
   and the check) and `evals/model-path.test.js` (the model path against a stand-in endpoint:
   tool calls, an empty answer, a lying answer, a quota fallback, a rejected schema).
 - `npm run eval` - the 40 scripted intents end to end, graded on outcome.
+- The budget guardrail has its own regression pair in `evals/guardrails.test.js`, written
+  from the one failure the live run actually caught (intent #1): the arithmetic of a
+  Rs 315 cart against a Rs 300 budget, and the preview that refuses it.
 - `evals/live-prompts.js` with `evals/prompts.json` - 51 real phrasings against a
   deployment; rows accumulate in `evals/.prompt-rows.jsonl` and merge into
   `evals/prompt-report.md`, failures kept in.

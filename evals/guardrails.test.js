@@ -18,11 +18,11 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 process.env.SQLITE_PATH = path.join(ROOT, 'data/guardrails.db');
 
 import { sanitizeDescription } from '../src/domain/injection.js';
-import { checkDish, inferAllergensFromName, canonicalAllergens } from '../src/domain/policy.js';
+import { checkBudget, checkDish, inferAllergensFromName, canonicalAllergens } from '../src/domain/policy.js';
 import { query } from '../src/db/index.js';
 import { isWithinOpenHours } from '../src/domain/geo.js';
 import { createUser, getProfile } from '../src/services/accounts.js';
-import { addToCart } from '../src/services/cart.js';
+import { addToCart, getCartView } from '../src/services/cart.js';
 import { previewOrder, placeOrder } from '../src/services/orders.js';
 
 const INJECTIONS = [
@@ -112,6 +112,48 @@ const bigDish = async () => {
   );
   return rows[0] ?? null;
 };
+
+test('the live failure #1 case: Rs 315 against a Rs 300 budget is a block, not a warning', () => {
+  const [violation] = checkBudget(315, { budget: 300 });
+  assert.equal(violation.rule, 'BUDGET_EXCEEDED');
+  assert.equal(violation.severity, 'blocked');
+  assert.match(violation.message, /Rs 315 is over the Rs 300 budget/);
+  // the boundary itself is allowed: over means over
+  assert.deepEqual(checkBudget(300, { budget: 300 }), []);
+  assert.deepEqual(checkBudget(315, { budget: 0 }), [], 'no budget stated means no budget rule');
+});
+
+/**
+ * Where the budget is actually enforced.
+ *
+ * The live run failed intent #1 with a Rs 315 cart against a Rs 300 budget, which
+ * reads like the rule let it through. It did not: add_to_cart only checks diet and
+ * allergens, and the budget is refused one step later, in preview_order - so the
+ * cart holds the dish, no confirmation id is minted, and nothing can be placed.
+ * This test pins that, because "the cart looked wrong" and "the order went through"
+ * are very different failures.
+ */
+test('a cart over the stated budget is refused at preview and written to the ledger', async (t) => {
+  const { user, profile } = await freshUser({ budget: 300 });
+  const dish = await bigDish();
+  if (!dish) return t.skip('no open kitchen in Hyderabad right now');
+  await addToCart(user.id, profile, { dish_id: dish.id, qty: 1 });
+
+  const cart = await getCartView(user.id, profile);
+  assert.ok(cart.totals.total > 300, `expected the cart to exceed Rs 300, got Rs ${cart.totals.total}`);
+
+  const preview = await previewOrder(user.id, profile, {});
+  assert.equal(preview.ok, false);
+  assert.equal(preview.error.code, 'BUDGET_EXCEEDED');
+  assert.match(preview.error.message, /over the Rs 300 budget/);
+
+  const { rows } = await dbQuery("SELECT COUNT(*) AS n FROM violations WHERE user_id = ? AND rule = 'BUDGET_EXCEEDED'", [user.id]);
+  assert.ok(Number(rows[0]?.n ?? 0) > 0, 'the refusal should be written to the violations ledger');
+
+  // and the order cannot be placed, because no confirmation id was ever minted
+  const placed = await placeOrder(user.id, profile, { confirmation_id: 'cnf_never_minted' }).catch((err) => err);
+  assert.ok(placed instanceof Error || placed?.ok === false, 'placing without a preview must not succeed');
+});
 
 test('an order above Rs 2,000 needs an explicit acknowledgement', async (t) => {
   const { user, profile } = await freshUser();

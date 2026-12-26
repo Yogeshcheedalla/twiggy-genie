@@ -502,7 +502,7 @@ carries the whole list. Three details that are easy to get wrong and are handled
 How the harness runs, including the batching that keeps a live run inside one command:
 
 ```mermaid
-flowchart LR
+flowchart TD
   A["npm run eval:live"] --> B["evals/live.sh<br/>batches of 8"]
   B --> C["evals/run.js<br/>one intent"]
   C --> D["POST /api/eval/token<br/>fresh user with that intent's profile"]

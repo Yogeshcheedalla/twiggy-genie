@@ -4,34 +4,234 @@ Twiggy Genie is three things behind one process: a commerce API, a remote MCP se
 and a web assistant. They share the same service layer, so the safety rules cannot
 differ between the front doors.
 
+```mermaid
+flowchart TD
+  subgraph clients["Clients"]
+    UI["Genie UI<br/>public/app.js, SSE"]
+    MCPC["MCP clients<br/>Claude, ChatGPT, Cursor, Inspector"]
+    SCRIPT["curl / scripts"]
+  end
+
+  subgraph entry["Entry points, one process"]
+    CHAT["POST /api/chat"]
+    MCP["POST /mcp<br/>Streamable HTTP, bearer token"]
+    REST["REST /api/*<br/>cart, orders, me, restaurants"]
+  end
+
+  subgraph agent["Agent layer, web chat only"]
+    LOOP["runAgent<br/>src/agent/loop.js"]
+    CHAIN["provider chain<br/>groq then gemini then stub"]
+    TOOLS["8 tool definitions<br/>src/agent/tools.js"]
+  end
+
+  subgraph svc["Service layer, the only writer"]
+    CART["cart.js"]
+    ORDERS["orders.js<br/>preview and place"]
+    CATALOG["catalog.js"]
+    ACCT["accounts.js"]
+    AUDIT["audit.js"]
+  end
+
+  subgraph dom["Domain layer, pure functions, no IO"]
+    POLICY["policy.js<br/>diet, allergens, budget, high value"]
+    INJ["injection.js<br/>description sanitiser"]
+    GEO["geo.js<br/>ETA, open hours"]
+  end
+
+  subgraph store["Storage"]
+    PORT["db/index.js<br/>storage port"]
+    SQLITE[("SQLite<br/>local and tests")]
+    PG[("Postgres<br/>production")]
+    DATA["data/*.csv<br/>seeded once"]
+  end
+
+  UI --> CHAT
+  MCPC --> MCP
+  SCRIPT --> REST
+  CHAT --> LOOP
+  LOOP --> CHAIN
+  LOOP --> TOOLS
+  TOOLS --> CART
+  TOOLS --> ORDERS
+  TOOLS --> CATALOG
+  MCP --> CART
+  MCP --> ORDERS
+  MCP --> CATALOG
+  REST --> CART
+  REST --> ORDERS
+  REST --> CATALOG
+  REST --> ACCT
+  CART --> POLICY
+  ORDERS --> POLICY
+  ORDERS --> GEO
+  CATALOG --> POLICY
+  CART --> PORT
+  ORDERS --> PORT
+  CATALOG --> PORT
+  ACCT --> PORT
+  AUDIT --> PORT
+  PORT --> SQLITE
+  PORT --> PG
+  DATA --> PORT
+  INJ -.-> DATA
 ```
-                      ┌──────────────────────────────────────────┐
-  Claude / ChatGPT /  │  POST /mcp   (Streamable HTTP, stateless) │
-  Cursor / Inspector ─┼──────────────────────────────────────────┤
-                      │  MCP tools ──┐                           │
-  Browser (Genie UI) ─┤  /api/chat ──┼──▶ services/ ──▶ domain/   │──▶ storage port
-                      │  REST API ───┘    (cart, orders,    (policy, │    (SQLite | Postgres)
-                      │                    catalog, accounts) injection)│
-                      └──────────────────────────────────────────┘
-```
+
+Every arrow into `policy.js` is a guardrail check, and no client reaches `db/` without
+going through the service layer: the eight MCP tools, the REST routes and the agent's tool
+calls all end in the same functions.
 
 `services/` is the only place that writes data. `domain/` is pure functions with no IO,
 which is why the guardrail rules are unit-testable and impossible to bypass by choosing a
 different front door.
 
-## Data model
+## The repository, file by file
+
+Every path below is tracked on main, taken from `git ls-files` rather than from memory.
+Excluded on purpose, because they are install output, local state or secrets rather than
+source: `node_modules/`, `data/*.db` and its journals, `.env`, `eval-report.json`, and the
+batch file `evals/.intent-rows.jsonl`. `evals/.prompt-rows.jsonl` is committed, which is
+why it is listed.
+
+### Entry points
 
 ```
-users ──1:1── profiles            diet, allergens, city, lat/lng, budget, address
-  │
-  ├──1:n── tokens                 sha256 hash only; raw token never stored
-  ├──1:n── carts ──1:n── cart_items ──▶ dishes ──▶ restaurants
-  ├──1:n── confirmations          capability: fingerprint, signature, expiry, used_at
-  ├──1:n── orders ──1:n── order_items
-  ├──1:n── events                 audit trail (every tool call, status change)
-  ├──1:n── violations             guardrail ledger: rule id + context
-  └──1:1── prefs                  learned taste, from past orders
+src/server.js            Local and container entry: migrate, then listen on PORT
+api/index.js             Vercel entry: one function answers every route
+src/http/app.js          The Express app: routes, auth, SSE chat, static public/
+src/mcp/server.js        Remote MCP server: Streamable HTTP, bearer token, eight tools
 ```
+
+### The agent, web chat only
+
+```
+src/agent/loop.js        runAgent: the turn loop, tool dispatch, the grounding check
+src/agent/tools.js       The eight tool definitions and their JSON schemas
+src/agent/providers.js   Provider chain groq then gemini then stub: model ids, timeouts
+src/agent/stub.js        The deterministic planner: the floor, and what the eval runs on
+src/agent/grounding.js   Rejects a reply that contradicts its own tool payload
+```
+
+### Service layer, the only writer
+
+```
+src/services/catalog.js  search_restaurants and get_menu, filtered by diet and allergens
+src/services/cart.js     add, update, remove, and the cart view with per-line verdicts
+src/services/orders.js   preview_order, place_order, the state machine, cancel
+src/services/accounts.js Signup, login, profiles, MCP tokens (sha256 at rest)
+src/services/audit.js    Append-only event log behind the UI trace and the eval
+```
+
+### Domain layer, pure functions, no IO
+
+```
+src/domain/policy.js     Diet lattice, allergen lexicon, budget, high value, priceCart
+src/domain/injection.js  The description sanitiser: ten patterns, run at seed time
+src/domain/geo.js        Haversine distance, the ETA model, the open-hours check
+```
+
+### Storage and utilities
+
+```
+src/db/index.js          Storage port: SQLite adapter, Postgres adapter, migrate()
+src/db/schema.sql        The twelve tables, one file, both dialects
+src/lib/ids.js           Sortable prefixed ids (ord_01JG...)
+src/lib/time.js          ISO helpers, and the seeded RNG that keeps ETAs reproducible
+```
+
+### The web UI, no framework and no build
+
+```
+public/index.html        Markup: auth card, chat pane, cart, order timeline
+public/app.js            Fetch, DOM, one SSE reader, the client-side transcript
+public/markdown.js       The reply renderer: escapes first, then formats
+public/styles.css        Dark theme, including the 390px layout
+```
+
+### Data
+
+```
+data/README.md           The dataset's own documentation
+data/restaurants.csv     120 restaurants across 6 cities
+data/restaurants.json    The same, as JSON
+data/dishes.csv          3,000 dishes with prices, tags and allergens
+data/dishes.json         The same, as JSON
+data/intents.json        The 40 sample intents the eval grades
+```
+
+### Evals and tests
+
+```
+evals/run.js                 The 40 intents graded on outcome; batching and merge
+evals/live.sh                npm run eval:live: batches, then merge
+evals/live-report.md         The last merged live run, intent by intent
+eval-summary.md              The one-table summary the README quotes
+evals/prompts.json           51 messier phrasings: occasions, Hinglish, hostile input
+evals/live-prompts.js        Runs that set against a deployment
+evals/.prompt-rows.jsonl     Accumulated rows from those runs, committed on purpose
+evals/prompt-report.md       Their results, failures kept in
+evals/surface.js             The eight MCP tools and the HTTP edges, as a caller sees them
+evals/surface-report.md      Its results
+evals/guardrails.test.js     11 invariants: injection, allergens, budget, ack, replay
+evals/conversation.test.js   5 tests: history, one question, diet stored, order placed
+evals/grounding.test.js      9 tests: the payload, and the contradiction check
+evals/model-path.test.js     10 tests: tool calls, a lying model, quota fallback
+evals/gemini.test.js         5 tests: the Gemini request shape, without the real API
+evals/empty-search.test.js   4 tests: "no results" when rows existed, invented names
+evals/phrasing.test.js       14 tests: occasion, meal word, price floor, unknown name
+evals/markdown.test.js       6 tests: the reply renderer, including table to rows
+```
+
+### Scripts and configuration
+
+```
+scripts/migrate.js       Applies schema.sql to whichever database is configured
+scripts/seed.js          Seeds the catalogue, sanitising descriptions on the way in
+scripts/mcp-smoke.js     Smoke test against a running server, official MCP client
+package.json             Scripts, and four runtime dependencies
+vercel.json              The serverless build and the catch-all route
+Dockerfile               Container fallback: SQLite on a volume
+.dockerignore            Keeps node_modules and the local database out of the image
+.env.example             Every environment variable, with its default
+.gitignore               node_modules, .env, *.db, eval-report.json, the batch rows file
+.mailmap                 Maps both commit names onto one author
+```
+
+### Documents
+
+```
+README.md                        What it is, how to run it, the numbers, the AI usage log
+ARCHITECTURE.md                  This file
+WALKTHROUGH.md                   The 20-minute defence, question by question
+docs/SHOWCASE.md                 The longer write-up for a reader who is not running it
+docs/screenshots/chat-desktop.png  The live app at a desktop width, used in the README
+docs/screenshots/chat-phone.png    The same answer at 390px
+docs/mcp-inspector.txt           An Inspector session, pasted
+docs/mcp-transcript.txt          A full MCP tool conversation, pasted
+docs/Twiggy-Genie-Showcase.pdf   The showcase, as a PDF
+```
+
+## Data model
+
+```mermaid
+erDiagram
+  USERS ||--|| PROFILES : "diet, allergens, city, budget, address"
+  USERS ||--o{ TOKENS : "MCP bearer, sha256 only"
+  USERS ||--o{ CARTS : "one open cart at a time"
+  CARTS ||--o{ CART_ITEMS : contains
+  CART_ITEMS }o--|| DISHES : "price snapshot at add time"
+  DISHES }o--|| RESTAURANTS : "on the menu of"
+  USERS ||--o{ CONFIRMATIONS : "preview mints, 5 min, single use"
+  USERS ||--o{ ORDERS : places
+  ORDERS ||--o{ ORDER_ITEMS : contains
+  USERS ||--o{ EVENTS : "audit trail of every tool call"
+  USERS ||--o{ VIOLATIONS : "guardrail ledger, rule id"
+  USERS ||--|| PREFS : "learned from past orders"
+```
+
+`confirmations` is the one table that is not a record of something the user did: it is a
+capability. It carries the fingerprint of the cart, an HMAC over id, user, fingerprint and
+expiry, and a `used_at` column, which is why `place_order` can refuse a replayed or edited
+order without trusting the model.
 
 Everything is `TEXT` ids, ISO-8601 `TEXT` timestamps, `INTEGER` 0/1 booleans and
 `INTEGER` rupees. No database-specific types, so the same SQL runs on SQLite and
@@ -159,13 +359,61 @@ outside it - Hinglish, "the usual", a joke - needs a real provider.
 
 ## Guardrail enforcement points
 
-The same rule set runs three times, on purpose:
+### One order, end to end, with every check where it actually fires
 
-| Point | Why |
-| --- | --- |
-| `add_to_cart` | Refuse early with a clear reason, before anything is written. |
-| `preview_order` | The cart may have been edited since, and the profile may have changed. |
-| `place_order` | The cart may have changed after the preview. This is the check that binds to the fingerprint. |
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant UI as Genie UI
+  participant A as /api/chat and runAgent
+  participant T as tools, then services
+  participant P as policy.js
+  participant DB as storage
+
+  U->>UI: dinner under 400, no peanuts
+  UI->>A: POST /api/chat with recent history
+  A->>T: search_restaurants city, max_price
+  T->>P: dietAllowsDish and checkDish per dish
+  P-->>T: dishes that break diet or allergens are dropped
+  T->>DB: read catalogue, price and ETA
+  T-->>A: restaurants with cheapest matching dish
+  A-->>UI: tool cards, then the reply
+
+  U->>UI: add the first one
+  UI->>A: POST /api/chat
+  A->>T: add_to_cart dish_id, qty
+  T->>P: checkDish, diet and allergens only
+  Note over P: Blocked here, and only these two rules.<br/>The budget is NOT checked at add_to_cart.
+  T->>DB: insert cart_items with the price at add time
+
+  A->>T: preview_order
+  T->>P: validateCartForOrder, then the budget
+  Note over P: Blocked here: empty cart, blocked line,<br/>restaurant closed, or total over budget<br/>BUDGET_EXCEEDED, and the refusal is recorded.
+  T->>DB: insert confirmation with fingerprint and HMAC, 5 minutes
+  T-->>A: confirmation_id, requires_explicit_ack above Rs 2000
+
+  U->>UI: yes, place it
+  UI->>A: POST /api/chat
+  A->>T: place_order confirmation_id, ack
+  T->>P: signature, used, expiry, high-value ack, fingerprint
+  Note over P: Blocked here: CONFIRMATION_INVALID, USED,<br/>EXPIRED, HIGH_VALUE_ACK_REQUIRED, CART_CHANGED.
+  T->>DB: insert order and order_items, mark the confirmation used
+  T-->>UI: order code, ETA, status timeline
+```
+
+The budget line is the one to look at, because it reads wrong at a glance: an over-budget
+dish is allowed into the cart and refused at the preview, so nothing is ever placed. Two
+tests in `evals/guardrails.test.js` pin exactly that.
+
+### The checks, by where they run
+
+| Point | What runs | Why there |
+| --- | --- | --- |
+| `search_restaurants` | diet and allergens, in `catalog.js` | A dish that cannot be ordered is never offered. |
+| `add_to_cart` | `checkDish`: diet and allergens | Refuse early with a clear reason, before anything is written. |
+| `preview_order` | every line re-checked, restaurant open, **budget**, high-value flag | The cart may have been edited and the profile may have changed; this is where a confirmation id is minted, and only here. |
+| `place_order` | signature, single use, expiry, high-value ack, cart fingerprint, re-validate | The cart may have changed after the preview; this is the check that binds the order to the fingerprint. |
 
 Every refusal is written to `violations` with its rule id. The eval counts constraint
 violations from that ledger, not by reading chat transcripts and guessing.
@@ -250,6 +498,23 @@ carries the whole list. Three details that are easy to get wrong and are handled
   attempt would add the same dish again.
 
 ## Testing
+
+How the harness runs, including the batching that keeps a live run inside one command:
+
+```mermaid
+flowchart LR
+  A["npm run eval:live"] --> B["evals/live.sh<br/>batches of 8"]
+  B --> C["evals/run.js<br/>one intent"]
+  C --> D["POST /api/eval/token<br/>fresh user with that intent's profile"]
+  D --> E["POST /api/chat<br/>the intent, as a user would type it"]
+  E --> F["read /api/cart, /api/orders, /api/violations"]
+  F --> G["grade the OUTCOME<br/>cart contents, orders, what was asked"]
+  G --> H["append the row<br/>evals/.intent-rows.jsonl"]
+  H --> I["MERGE=1"]
+  I --> J["eval-summary.md"]
+  I --> K["eval-report.json"]
+  I --> L["evals/live-report.md"]
+```
 
 - `npm test` - unit and conversation tests, including `evals/grounding.test.js` (the payload
   and the check) and `evals/model-path.test.js` (the model path against a stand-in endpoint:

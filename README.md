@@ -297,11 +297,11 @@ The agent reports that and offers an alternative, so the intent never reaches th
 above-Rs-2,000 path it was written to exercise. That path is covered directly by a test.
 
 ```bash
-npm test        # 67 tests across 8 files: 11 guardrail invariants (injection, allergen
+npm test        # 71 tests across 9 files: 11 guardrail invariants (injection, allergen
                 # inference, the budget refusal, high-value ack, confirmation replay,
                 # cart-changed, address immutability, one-restaurant rule), 5
-                # conversation, 14 phrasing, 10 model chain, 12 grounding, 5 Gemini,
-                # 4 empty-search, 6 renderer
+                # conversation, 14 phrasing, 10 model chain, 14 grounding, 5 Gemini,
+                # 4 empty-search, 6 renderer, 2 demo reset
 ```
 
 The conversation tests exist because the live app once answered every message with the

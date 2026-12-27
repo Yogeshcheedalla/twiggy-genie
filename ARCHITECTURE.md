@@ -173,7 +173,8 @@ evals/surface.js             The eight MCP tools and the HTTP edges, as a caller
 evals/surface-report.md      Its results
 evals/guardrails.test.js     11 invariants: injection, allergens, budget, ack, replay
 evals/conversation.test.js   5 tests: history, one question, diet stored, order placed
-evals/grounding.test.js      12 tests: the payload, and the contradiction checks
+evals/grounding.test.js      14 tests: the payload, the contradiction checks, the answer built from it
+evals/demo-reset.test.js      2 tests: the demo reset is scoped to the demo accounts and nothing else
 evals/model-path.test.js     10 tests: tool calls, a lying model, quota fallback
 evals/gemini.test.js         5 tests: the Gemini request shape, without the real API
 evals/empty-search.test.js   4 tests: "no results" when rows existed, invented names
@@ -187,6 +188,7 @@ evals/markdown.test.js       6 tests: the reply renderer, including table to row
 scripts/migrate.js       Applies schema.sql to whichever database is configured
 scripts/seed.js          Seeds the catalogue, sanitising descriptions on the way in
 scripts/mcp-smoke.js     Smoke test against a running server, official MCP client
+scripts/reset-demo.js    Clears the demo accounts' order history, keeps the catalogue and profiles
 package.json             Scripts, and four runtime dependencies
 vercel.json              The serverless build and the catch-all route
 Dockerfile               Container fallback: SQLite on a volume
@@ -531,6 +533,9 @@ flowchart TD
   `evals/grounding.test.js`: a reply that says nothing matched while rows came back, and
   the mirror case - a reply that offers the closest options as matches without saying the
   word the user typed is not in the catalogue.
+- `scripts/reset-demo.js` clears the demo accounts' accumulated order history and leaves
+  the catalogue, the users and their profiles alone; `evals/demo-reset.test.js` pins that
+  scoping, including that another user's order survives.
 - `evals/live-prompts.js` with `evals/prompts.json` - 51 real phrasings against a
   deployment; rows accumulate in `evals/.prompt-rows.jsonl` and merge into
   `evals/prompt-report.md`, failures kept in.

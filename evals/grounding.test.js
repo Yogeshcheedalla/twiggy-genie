@@ -98,3 +98,51 @@ test('a raw tool error in the reply is a contradiction, not an answer', () => {
   assert.equal(problems.length, 1);
   assert.match(problems[0], /raw tool error/);
 });
+
+/**
+ * The other half of the empty-search bug, reported on the live app on 27 Dec.
+ *
+ * "chicken biryani" matched no listing. The tool said so in a note and put the
+ * places that fit everything else in `alternatives`. The reply then offered them
+ * as "the closest matches that fit your request" without ever saying the
+ * catalogue has no chicken biryani, which reads as a broken search rather than a
+ * dish that is not there.
+ */
+const SEARCH_NO_MATCH = {
+  name: 'search_restaurants',
+  args: { text: 'chicken biryani' },
+  result: {
+    ok: true,
+    restaurants: [],
+    count: 0,
+    applied_filters: { city: 'Bengaluru', text: 'chicken biryani' },
+    alternatives: [
+      { name: 'Sweet Corner 85', cuisine: 'South Indian', eta_minutes: 22, cheapest_matching_dish: 272, rating: 4.6, open_hours: '10:00-23:00', opens_now: true },
+      { name: 'Urban Junction 109', cuisine: 'Street Food', eta_minutes: 25, cheapest_matching_dish: 92, rating: 4.4, open_hours: '10:00-23:00', opens_now: true },
+    ],
+    note: 'No listing uses "chicken biryani" as a cuisine or a name. Without that word, 2 place(s) fit the rest of the request; they are in alternatives.',
+  },
+};
+
+test('offering the closest options as matches, without saying the word is missing, is a contradiction', () => {
+  const facts = buildFacts([SEARCH_NO_MATCH]);
+  const said = 'Here are the closest matches that fit your request: Sweet Corner 85 (South Indian, Rs 272, 22 min). Which one would you like to order?';
+  const problems = contradictions(said, facts);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /chicken biryani/);
+  assert.match(problems[0], /not in the catalogue/);
+});
+
+test('saying the word is missing, then offering them, is not a contradiction', () => {
+  const facts = buildFacts([SEARCH_NO_MATCH]);
+  const honest = 'Nothing on Twiggy lists "chicken biryani" as a cuisine or a name. These fit your budget and diet instead: Sweet Corner 85 (South Indian, from Rs 272, 22 min). Which one?';
+  assert.deepEqual(contradictions(honest, facts), []);
+});
+
+test('the deterministic answer names what was searched and labels the alternatives', () => {
+  const facts = buildFacts([SEARCH_NO_MATCH]);
+  const answer = answerFromFacts(facts, { city: 'Bengaluru' });
+  assert.match(answer, /Nothing on Twiggy lists "chicken biryani"/);
+  assert.match(answer, /fit your budget and diet/);
+  assert.match(answer, /Sweet Corner 85/);
+});

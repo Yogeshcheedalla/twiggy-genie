@@ -178,6 +178,14 @@ export function factSheet(facts) {
 const NOTHING_MATCHED = /no (?:restaurants?|places?|dishes|options|results|matches)|nothing (?:matched|was found|found|came back|available)|couldn'?t find any|could not find any|none of (?:the )?(?:restaurants|places|dishes|options)|does not (?:have|serve) any|don'?t have any/i;
 
 /**
+ * A reply that does say the word is not in the catalogue: "nothing lists X as a
+ * dish", "I couldn't find X", "no restaurant by that name". About the absence,
+ * not the phrasing. Word boundaries matter here - without them "North Indian"
+ * would satisfy `no`.
+ */
+const SAYS_NOT_A_MATCH = /\b(?:no|not|nothing|none|couldn'?t|could not|can'?t|cannot|don'?t|doesn'?t|isn'?t|won'?t)\b[^.!?]{0,80}\b(?:match|matches|matched|list|lists|listed|listing|called|named|catalogue|catalog|have|has|serve|serves|find|found|carry|carries|dish|dishes)\b/i;
+
+/**
  * Where a reply disagrees with its own tool results.
  *
  * Only two shapes are checked, because both are the ones that make the app look
@@ -191,6 +199,18 @@ export function contradictions(reply, facts) {
   const rowsReturned = facts.counts.search_rows + facts.counts.menu_dishes;
   if (rowsReturned > 0 && NOTHING_MATCHED.test(text)) {
     problems.push(`said nothing matched while the tools returned ${facts.counts.search_rows} restaurant row(s) and ${facts.counts.menu_dishes} dish(es)`);
+  }
+  // The mirror of the rule above, and the same class of lie. The search matched
+  // nothing for the word the user actually typed, the tool said so in its note and
+  // put the places that fit everything else in `alternatives`, and the reply offers
+  // them as the answer. "chicken biryani" is not in this catalogue, and "here are
+  // the closest matches" reads as a broken search instead of a dish that is absent.
+  const alternatives = facts.restaurants.filter((r) => r.alternative_for);
+  if (alternatives.length && facts.counts.search_rows === 0) {
+    const term = String(alternatives[0].alternative_for ?? 'that word');
+    if (!SAYS_NOT_A_MATCH.test(text)) {
+      problems.push(`offered the closest options as matches without saying "${term}" is not in the catalogue`);
+    }
   }
   // Catalogue names are "Word Word 73". A name in that shape that no tool
   // returned is invented, and that is checkable without guessing.

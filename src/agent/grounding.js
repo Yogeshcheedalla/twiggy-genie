@@ -230,6 +230,26 @@ export function contradictions(reply, facts) {
 }
 
 /**
+ * How a restaurant is described when the answer has to be built from the payload.
+ *
+ * A turn where the user names a restaurant can carry a menu and no search row, so
+ * the restaurant has no price and no ETA of its own. The old text printed the holes
+ * - "from price unknown, ? min" - while the menu in the same payload held the
+ * price. Use what the payload has, leave out what it does not, and never invent
+ * either: an omitted clause reads as less detail, a placeholder reads as a bug.
+ */
+function describeRestaurant(restaurant, facts) {
+  const dish = facts.dishes.find((d) => d.restaurant === restaurant.name) ?? null;
+  const price = restaurant.cheapest_dish ?? dish?.price ?? null;
+  const eta = restaurant.eta_minutes ?? dish?.eta_minutes ?? null;
+  const parts = [];
+  if (restaurant.cuisine) parts.push(restaurant.cuisine);
+  if (price != null) parts.push(`from ${rupee(price)}`);
+  if (eta != null) parts.push(`${eta} min`);
+  return parts.length ? `${restaurant.name} (${parts.join(', ')})` : restaurant.name;
+}
+
+/**
  * The answer to send when the model's own reply cannot be trusted: built from the
  * payload, so it cannot be wrong about what the tools returned.
  */
@@ -246,15 +266,11 @@ export function answerFromFacts(facts, { city } = {}) {
   const matched = facts.restaurants.filter((r) => !r.alternative_for);
   if (!matched.length && alternatives.length) {
     const term = alternatives[0].alternative_for;
-    const list = alternatives.slice(0, 3)
-      .map((r) => `${r.name} (${r.cuisine ?? 'cuisine unknown'}, from ${rupee(r.cheapest_dish) ?? 'price unknown'}, ${r.eta_minutes ?? '?'} min)`)
-      .join('; ');
+    const list = alternatives.slice(0, 3).map((r) => describeRestaurant(r, facts)).join('; ');
     return `Nothing on Twiggy lists "${term}" as a cuisine or a name. These fit your budget and diet: ${list}. Which one?`;
   }
   if (facts.restaurants.length) {
-    const list = facts.restaurants.slice(0, 3)
-      .map((r) => `${r.name} (${r.cuisine ?? 'cuisine unknown'}, from ${rupee(r.cheapest_dish) ?? 'price unknown'}, ${r.eta_minutes ?? '?'} min)`)
-      .join('; ');
+    const list = facts.restaurants.slice(0, 3).map((r) => describeRestaurant(r, facts)).join('; ');
     return `Here are the ones that matched: ${list}. Which one?`;
   }
   if (facts.dishes.length) {

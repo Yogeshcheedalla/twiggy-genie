@@ -146,3 +146,28 @@ test('the deterministic answer names what was searched and labels the alternativ
   assert.match(answer, /fit your budget and diet/);
   assert.match(answer, /Sweet Corner 85/);
 });
+
+/**
+ * The named-restaurant case, found by the cold test on 27 Dec.
+ *
+ * When someone names a restaurant, the turn can carry a menu and no search row,
+ * so the restaurant in the payload has no price and no ETA of its own. The
+ * deterministic answer used to print the holes: "Sweet Corner 85 (South Indian,
+ * from price unknown, ? min)" - while the menu two lines above it held the price.
+ */
+test('a restaurant known only from its menu is described without placeholders', () => {
+  const facts = buildFacts([MENU]);
+  const answer = answerFromFacts(facts, { city: 'Bengaluru' });
+  assert.doesNotMatch(answer, /price unknown/i);
+  assert.doesNotMatch(answer, /\? min/);
+  assert.match(answer, /Sweet Corner 85/);
+  assert.match(answer, /Rs 272/, 'the price the menu did carry should be used');
+});
+
+test('a restaurant with no price and no menu is named without inventing either', () => {
+  const facts = buildFacts([{ name: 'get_menu', result: { ok: true, restaurant: { name: 'Sweet Corner 85', cuisine: 'South Indian' }, dishes: [] } }]);
+  const answer = answerFromFacts(facts, { city: 'Bengaluru' });
+  assert.doesNotMatch(answer, /price unknown/i);
+  assert.doesNotMatch(answer, /\? min/);
+  assert.match(answer, /Sweet Corner 85/);
+});

@@ -102,8 +102,8 @@ same 40 intents run in batches on 25 December 2026:
   26 and 38 (a soy allergy and two no-match searches where the reply offers alternatives
   without naming what it refused; the rule held, the wording check fails).
 
-**Tests**: 64 across 8 files - 11 guardrail invariants, 5 conversation, 14 phrasing, 10
-model chain, 9 grounding, 5 Gemini, 4 empty-search, 6 renderer. The MCP smoke test drives
+**Tests**: 67 across 8 files - 11 guardrail invariants, 5 conversation, 14 phrasing, 10
+model chain, 12 grounding, 5 Gemini, 4 empty-search, 6 renderer. The MCP smoke test drives
 the official client.
 
 ## The provider chain, because a judge will see it

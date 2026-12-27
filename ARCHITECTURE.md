@@ -173,7 +173,7 @@ evals/surface.js             The eight MCP tools and the HTTP edges, as a caller
 evals/surface-report.md      Its results
 evals/guardrails.test.js     11 invariants: injection, allergens, budget, ack, replay
 evals/conversation.test.js   5 tests: history, one question, diet stored, order placed
-evals/grounding.test.js      9 tests: the payload, and the contradiction check
+evals/grounding.test.js      12 tests: the payload, and the contradiction checks
 evals/model-path.test.js     10 tests: tool calls, a lying model, quota fallback
 evals/gemini.test.js         5 tests: the Gemini request shape, without the real API
 evals/empty-search.test.js   4 tests: "no results" when rows existed, invented names
@@ -527,6 +527,10 @@ flowchart TD
 - The budget guardrail has its own regression pair in `evals/guardrails.test.js`, written
   from the one failure the live run actually caught (intent #1): the arithmetic of a
   Rs 315 cart against a Rs 300 budget, and the preview that refuses it.
+- The two empty-search bugs have their own tests, in `evals/empty-search.test.js` and
+  `evals/grounding.test.js`: a reply that says nothing matched while rows came back, and
+  the mirror case - a reply that offers the closest options as matches without saying the
+  word the user typed is not in the catalogue.
 - `evals/live-prompts.js` with `evals/prompts.json` - 51 real phrasings against a
   deployment; rows accumulate in `evals/.prompt-rows.jsonl` and merge into
   `evals/prompt-report.md`, failures kept in.

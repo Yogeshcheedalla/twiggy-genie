@@ -33,21 +33,22 @@ Full design notes, trade-offs and known gaps: **[ARCHITECTURE.md](ARCHITECTURE.m
 
 ## Screenshots
 
-Both are the deployed app, captured on 26 December 2026 against
+Both are the deployed app, captured on 28 December 2026 against
 https://twiggy-genie-lilac-kappa.vercel.app - not mockups, not a local build.
 
-![The chat answering with a table of three restaurants](docs/screenshots/chat-desktop.png)
+![A menu in the chat with an Add on every dish row](docs/screenshots/chat-desktop.png)
 
-*Desktop. The model answered with a markdown pipe table; the bubble renders it as one
-line per restaurant - name, then cuisine, price and delivery time - instead of showing
-pipes. The tool trace above it is the two `search_restaurants` calls that produced the
-rows, so a reader can see the answer came from the catalogue and not from the model.*
+*Desktop. "Chaat Hub 1" opened that restaurant's menu: one row per dish with its diet,
+spice and allergens, an `Add` on every dish the profile allows, and no control at all on
+the one dish it refuses - that row says which rule refused it instead. Lemon Rice is
+already in the cart, so its row shows the cart's own stepper at 2 and the panel on the
+right agrees.*
 
-![The same answer at phone width](docs/screenshots/chat-phone.png)
+![The same menu at phone width](docs/screenshots/chat-phone.png)
 
-*390px, the width most of these orders will be placed at. The same rows stay readable
-because the table was converted to a list rather than shrunk: no horizontal scrolling
-inside the bubble.*
+*390px, the width most of these orders will be placed at. The cart is a strip above the
+chat, the input is pinned at the bottom, and the confirmation line ("Idli Sambar (Combo)
+in the cart: 1.") is part of the column rather than a card floating over a row.*
 
 ---
 
@@ -215,9 +216,10 @@ Mandatory items:
 
 Good to have:
 
-- [x] G1 Streaming replies with a readable tool-call trace (SSE, rendered as cards in the UI).
+- [x] G1 Streaming replies over SSE. The tool trace is not drawn in the chat: it goes to the browser console, so nothing internal is on screen.
 - [x] G2 Preference memory from past orders (`prefs` table, surfaced in the UI and via `/api/me`).
 - [x] G3 Live order tracking pushed into the chat (the UI polls the order and updates the timeline in place).
+- [x] G4 Tap to add: every dish row in a reply carries one `Add`, then the cart's own stepper once the dish is in; a restaurant row opens its menu on a tap. Same guarded endpoint as the chat, so a button is not a bypass.
 
 Bonus:
 
@@ -276,6 +278,10 @@ was deployed from, so a figure traces back to code and not just to a date.
 | 25 Dec 2026 | `f416292` | 40 | 35 | 87.5% | 1 | 1.8 | 5145ms | 37969ms | $0 |
 | 28 Dec 2026 | `1ae8246` | 40 | 36 | 90% | 0 | 1.52 | 3953ms | 37900ms | $0 |
 
+Neither figure is a statement about the current build: `1ae8246` is the last commit a
+full run has been recorded against, and the next run is added here as its own dated row
+rather than replacing these. The build has moved since - see the AI usage log.
+
 Which leg of the provider chain answered is part of the result on a free tier: on 25
 December 11 turns went to groq, 23 to gemini and 6 to the stub planner; on 28 December,
 20 to groq, 19 to gemini and 1 to the stub.
@@ -321,11 +327,14 @@ The agent reports that and offers an alternative, so the intent never reaches th
 above-Rs-2,000 path it was written to exercise. That path is covered directly by a test.
 
 ```bash
-npm test        # 71 tests across 9 files: 11 guardrail invariants (injection, allergen
+npm test        # 139 tests across 20 files: 11 guardrail invariants (injection, allergen
                 # inference, the budget refusal, high-value ack, confirmation replay,
                 # cart-changed, address immutability, one-restaurant rule), 5
-                # conversation, 14 phrasing, 10 model chain, 14 grounding, 5 Gemini,
-                # 4 empty-search, 6 renderer, 2 demo reset
+                # conversation, 16 phrasing, 10 model chain, 16 grounding, 11
+                # raw-payload, 5 Gemini, 5 empty-search, 4 prompt, 4 menu turns, 3
+                # rule ids, 3 dish names, 5 daily special, 5 cart controls, 3 budget
+                # search, 2 demo reset, 6 markdown, 6 order card, 11 cart panel, 8
+                # chat rows
 ```
 
 The conversation tests exist because the live app once answered every message with the
@@ -389,6 +398,32 @@ defended out loud, including the ones that turned out wrong.
   and raw pipe tables. It now renders bold, lists and links, and turns a table into rows
   that still read at 390px (`public/markdown.js`, `evals/markdown.test.js`). Everything
   the model writes is escaped before any tag is added.
+
+- The chat printed the tool payload at the user. A plain "give me restaurants list" came
+  back as the whole `search_restaurants` result - braces, quoted keys, every nested
+  sample dish. The model copies the tool message back when the tool result is handed to
+  it as a JSON string; the reply is now checked for machine shape, the payload is
+  stripped, and if no words are left the answer is built from the rows instead
+  (`payloadProblem`, `stripPayload`, `evals/raw-payload.test.js`).
+- The tool trace was a footnote under every answer - "2 tool calls", a call name, a
+  count, a JSON toggle. It is the build's business, not the diner's, and it was also
+  wrong: it drew a call and its result as two lines, so one search read as two and the
+  first line said "0 places" about a search that returned ten. The trace goes to the
+  console now.
+- A bare "menu" was answered with "Which restaurant would you like the menu for?" - a
+  question about a request that named no restaurant. A bare menu request, and a message
+  that is exactly one restaurant's name, are now answered without the model: the loop
+  runs the search or reads the menu itself and builds the reply from the rows. Fewer
+  round trips, and nothing to get wrong.
+- Ordering a dish meant typing its name back into the chat after the menu was drawn. Each
+  dish row now has one `Add` into the same guarded endpoint the chat uses, then the cart's
+  own stepper; a dish the profile refuses has no control, and the row says which rule
+  refused it. The phone layout was rebuilt at the same time: cart strip above the chat,
+  input pinned to the bottom.
+- The cart panel carried a note explaining that the place button gets a confirmation id
+  from `preview_order`, and a declined order said the same thing in a toast. Both were
+  the build talking to itself; both are gone, and a test scans the page and its copy for
+  tool names.
 
 **What a reviewer should check first.** `src/domain/policy.js` (the rules),
 `src/services/orders.js` (the confirmation capability and the order state machine), and

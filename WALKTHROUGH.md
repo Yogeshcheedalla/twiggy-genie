@@ -99,6 +99,9 @@ same 40 intents run in batches. Two runs, each recorded against the commit it ra
 
 - Both runs cost $0 and that latency is round trips to the hosted database in Singapore,
   not query cost.
+- Neither row describes the current build: `1ae8246` is the last commit a full run is
+  recorded against. If a fresh run has not been made by the walkthrough, say that, and say
+  the figure will be added as a dated row - do not present 36/40 as today's number.
 - Providers: 25 December was 11 groq, 23 gemini, 6 stub; 28 December was 20 groq, 19
   gemini, 1 stub.
 - 25 December, the five that fail: intent 1 (the turn fell through to the stub, which put
@@ -114,9 +117,11 @@ same 40 intents run in batches. Two runs, each recorded against the commit it ra
   absence blamed on the diet, which is not true, and the above-Rs-2,000 ask never
   reached).
 
-**Tests**: 71 across 9 files - 11 guardrail invariants, 5 conversation, 14 phrasing, 10
-model chain, 14 grounding, 5 Gemini, 4 empty-search, 6 renderer, 2 demo reset. The MCP smoke test drives
-the official client.
+**Tests**: 139 across 20 files - 11 guardrail invariants, 5 conversation, 16 phrasing, 10
+model chain, 16 grounding, 11 raw-payload, 5 Gemini, 5 empty-search, 4 prompt, 4 menu
+turns, 3 rule ids, 3 dish names, 5 daily special, 5 cart controls, 3 budget search, 2 demo
+reset, 6 markdown, 6 order card, 11 cart panel, 8 chat rows. The MCP smoke test drives the
+official client.
 
 ## The provider chain, because a judge will see it
 

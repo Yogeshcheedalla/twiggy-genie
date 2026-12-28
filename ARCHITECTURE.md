@@ -104,7 +104,8 @@ src/mcp/server.js        Remote MCP server: Streamable HTTP, bearer token, eight
 ### The agent, web chat only
 
 ```
-src/agent/loop.js        runAgent: the turn loop, tool dispatch, the grounding check
+src/agent/loop.js        runAgent: the turn loop, tool dispatch, the grounding check,
+                         and the two turns that never reach the model
 src/agent/tools.js       The eight tool definitions and their JSON schemas
 src/agent/providers.js   Provider chain groq then gemini then stub: model ids, timeouts
 src/agent/stub.js        The deterministic planner: the floor, and what the eval runs on
@@ -142,7 +143,12 @@ src/lib/time.js          ISO helpers, and the seeded RNG that keeps ETAs reprodu
 
 ```
 public/index.html        Markup: auth card, chat pane, cart, order timeline
-public/app.js            Fetch, DOM, one SSE reader, the client-side transcript
+public/app.js            Fetch, DOM, one SSE reader, the client-side transcript, and the
+                         controls on the rows (Add, the stepper, opening a restaurant)
+public/chat-view.js      The reply's rows as HTML: one per restaurant, one per dish
+public/cart-view.js      The panel's own words, and the pure state behind the controls
+public/stepper.js        The one quantity stepper: the cart panel and the dish rows
+public/order-view.js     What the live-order card says, given the order
 public/markdown.js       The reply renderer: escapes first, then formats
 public/styles.css        Dark theme, including the 390px layout
 ```
@@ -358,6 +364,31 @@ are wrong.
 
 Trade-off: the stub is not a language model. It understands a fixed vocabulary. Anything
 outside it - Hinglish, "the usual", a joke - needs a real provider.
+
+### 9. Two requests are answered without the model
+
+The model is good at the sentence and unreliable at the decision. Two requests have no
+decision in them at all, and both used to come back as a question:
+
+- A bare "menu" - "menu", "show menu", "the menu please" - names no restaurant, so there
+  is nothing to clarify: it asks for the catalogue. The live app answered "Which
+  restaurant would you like the menu for?" above eight cards it had already found.
+- A message that is exactly one restaurant's name. "Chaat Hub 1" came back as "Chaat Hub 1
+  is available. Would you like to see their menu?" - a question the user had already
+  answered by naming the place.
+
+Both are matched in `runAgent` before the provider chain and answered from the tool
+result: the search for the catalogue, `get_menu` for the name. The reply and the rows are
+built by the same `answerFromFacts` and `cardsFromFacts` the rest of the turn uses, so a
+deterministic turn cannot say something the payload does not. A name that is not exact
+("biryani") is left to the model, because that is a search, not a menu. The turn is also
+faster: no model round trip.
+
+The rows those turns draw carry the controls. A dish row posts to the same
+`POST /api/cart/items` the chat uses, so the diet, the allergen and the budget checks run
+before anything enters the cart; the quantity afterwards is the server's, drawn by the
+same stepper the cart panel uses. A dish the profile refuses carries no control at all -
+the row names the rule that refused it.
 
 ## Guardrail enforcement points
 

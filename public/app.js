@@ -1,7 +1,7 @@
 /* Twiggy Genie UI. No framework, no build step: fetch, DOM, one SSE reader. */
 
 import { renderMarkdown } from './markdown.js';
-import { cartNotices, placeFailureMessage, noticeText, stepQty, canStep } from './cart-view.js';
+import { cartNotices, placeFailureMessage, noticeText, stepQty, canStep, staleCartNotice } from './cart-view.js';
 import { orderCardState } from './order-view.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -246,7 +246,7 @@ function renderCart(cart) {
   // The cart's own warnings (a closed kitchen, a line that no longer passes the
   // profile rules) belong in the panel, not in a toast that disappears before the
   // user has read it. This is what made a refused order look like a dead button.
-  showNotice(cartNotices(cart));
+  showNotice([...cartNotices(cart), staleCartNotice(cart?.updated_at)].filter(Boolean));
 
   if (!cart || !cart.items?.length) {
     body.className = 'muted';

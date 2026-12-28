@@ -14,7 +14,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cartNotices, placeFailureMessage, noticeText } from '../public/cart-view.js';
+import { cartNotices, placeFailureMessage, noticeText, staleCartNotice } from '../public/cart-view.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -61,4 +61,14 @@ test('the panel is wired to those words', () => {
   assert.match(html, /id="cart-notice"/, 'the cart card has somewhere to put the line');
   assert.match(app, /cartNotices\(/, 'renderCart draws the cart warnings');
   assert.match(app, /placeFailureMessage\(/, 'a refused place writes its reason into the panel');
+});
+
+test('a cart left for days says how old it is instead of reading as live', () => {
+  const now = Date.parse('2026-12-28T10:00:00+05:30');
+  assert.equal(staleCartNotice('2026-12-28T09:00:00+05:30', now), '', 'an hour old is not stale');
+  const old = staleCartNotice('2026-12-24T18:17:00+05:30', now);
+  assert.match(old, /last changed on 24 Dec/);
+  assert.match(old, /Clear it/);
+  assert.equal(staleCartNotice(null, now), '');
+  assert.equal(staleCartNotice('not a date', now), '');
 });

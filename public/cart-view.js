@@ -52,3 +52,23 @@ export function canStep(qty, delta) {
   const next = Number(qty) + Number(delta);
   return next >= QTY_MIN && next <= QTY_MAX;
 }
+
+/**
+ * A cart that has been sitting for days is not a live cart.
+ *
+ * The app remembers a session, so opening the link lands you in your own account -
+ * not the demo one - with whatever cart you left there. His was four days old and read
+ * as a fresh cart on the front page. Nothing is deleted: the panel says how old it is
+ * and leaves the clear to the person whose cart it is.
+ */
+export const STALE_CART_HOURS = 12;
+
+export function staleCartNotice(updatedAt, nowMs = Date.now()) {
+  if (!updatedAt) return '';
+  const then = new Date(updatedAt).getTime();
+  if (!Number.isFinite(then)) return '';
+  const hours = (nowMs - then) / 3600000;
+  if (hours < STALE_CART_HOURS) return '';
+  const when = new Date(then).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  return `This cart was last changed on ${when}. Clear it if you want a fresh start.`;
+}

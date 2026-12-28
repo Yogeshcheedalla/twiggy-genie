@@ -182,3 +182,14 @@ test('a turn that opened a menu draws the dishes, not the restaurant row', async
   const searchOnly = cardsFromFacts(buildFacts([SEARCH]));
   assert.equal(searchOnly.kind, 'restaurants', 'a search on its own still draws restaurants');
 });
+
+test('a dish row carries the id the chat needs to add it', async () => {
+  const { cardsFromFacts } = await import('../src/agent/grounding.js');
+  const withIds = {
+    ...MENU,
+    result: { ...MENU.result, dishes: MENU.result.dishes.map((dish, i) => ({ ...dish, id: `D000${i + 1}` })) },
+  };
+  const cards = cardsFromFacts(buildFacts([withIds]));
+  assert.equal(cards.kind, 'dishes');
+  assert.deepEqual(cards.rows.map((row) => row.id), ['D0001', 'D0002'], 'every row, blocked or not, knows its dish id');
+});

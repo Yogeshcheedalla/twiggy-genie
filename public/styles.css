@@ -140,6 +140,11 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 .rcard .rfrom { color: var(--text); }
 .rcard .rshut { color: #ffcf9e; }
 .rcard .rnote { margin-top: 4px; font-size: 12px; color: #6d7889; }
+/* A restaurant row is a way to open its menu, so it behaves like one. */
+.rcard[data-restaurant] { cursor: pointer; }
+.rcard[data-restaurant]:hover { border-color: #3b4657; }
+.rcard[data-restaurant]:focus-visible { outline: 2px solid #ff7a18; outline-offset: 1px; }
+.rcard .ropen { margin-left: auto; color: #6d7889; }
 
 /* A menu: the restaurant once, then a row per dish with its diet, spice and
    allergens as tags. */
@@ -166,6 +171,18 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 .dtag.allergen { color: #ffcf9e; border-color: #4a3520; background: #241a12; }
 .dtag.blocked { color: #ffb4a2; border-color: #4a2b22; background: #241413; }
 .dwhy { margin-top: 5px; padding-left: 17px; font-size: 12px; color: #ffb4a2; }
+
+/* A dish row carries the one action it can take: Add while the dish is out of the
+   cart, the cart's own stepper once it is in. The row's words stay on the left. */
+.dcard { display: flex; align-items: flex-start; gap: 8px; }
+.dcard .dmain { flex: 1 1 auto; min-width: 0; }
+.dcard .dact { flex: 0 0 auto; }
+.addbtn {
+  border: 1px solid var(--line); background: #12181f; color: var(--text);
+  border-radius: 8px; padding: 3px 11px; font-size: 12.5px; line-height: 1.5;
+}
+.addbtn:hover { border-color: #ff7a18; color: #fff; }
+.addbtn:disabled { opacity: .4; }
 
 /* ------------------------------------------------------------- the trace -- */
 /* A footnote, not a second answer: one muted line per tool call, the payload

@@ -86,3 +86,17 @@ export function specialButtonState(cart, dishId) {
   if (!qty) return { label: 'Add to cart', qty: 0 };
   return { label: `Add one more (${qty} in cart)`, qty };
 }
+
+/**
+ * What a dish row in the chat offers.
+ *
+ * A dish out of the cart gets one Add. Once it is in the cart the row shows the
+ * same stepper the cart panel draws, so 1 to 2 is one tap and there is no second
+ * copy of the control to drift. A dish the profile refuses gets nothing to press:
+ * the row already says which rule refused it.
+ */
+export function dishActionState({ blocked = false, qty = 0 } = {}) {
+  if (blocked) return { kind: 'blocked', qty: 0 };
+  const count = Number(qty) || 0;
+  return count > 0 ? { kind: 'stepper', qty: count } : { kind: 'add', qty: 0 };
+}

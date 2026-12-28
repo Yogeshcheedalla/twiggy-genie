@@ -40,9 +40,11 @@ export function restaurantCards(rows = []) {
     const note = row.alternative_for
       ? `<div class="rnote">not ${escapeHtml(row.alternative_for)}, but it fits the rest</div>`
       : '';
-    return `<div class="rcard">
+    // Tapping the row asks for that restaurant's menu, the same as typing its name,
+    // so the row says so and can be reached from the keyboard.
+    return `<div class="rcard" role="button" tabindex="0" data-restaurant="${escapeHtml(row.name)}">
   <div class="rrow"><span class="rname">${escapeHtml(row.name)}</span>${rating(row.rating)}</div>
-  <div class="rmeta">${meta.join('')}</div>${note}
+  <div class="rmeta">${meta.join('')}<span class="ropen">menu ›</span></div>${note}
 </div>`;
   });
   return `<div class="rcards">${cards.join('')}</div>`;
@@ -76,9 +78,14 @@ export function dishCards(cards = {}) {
     if (row.blocked) tags.push('<span class="dtag blocked">blocked</span>');
     const why = row.blocked && row.reason ? `<div class="dwhy">${escapeHtml(withoutRuleIds(row.reason))}</div>` : '';
     const price = has(row.price) ? `<span class="dprice">${rupees(row.price)}</span>` : '';
-    return `<div class="dcard">
-  <div class="drow">${dot}<span class="dname">${escapeHtml(row.name)}</span>${price}</div>
-  <div class="dtags">${tags.join('')}</div>${why}
+    // The row carries the dish id and whether the profile refuses it: the Add and
+    // the stepper are drawn into .dact from the cart, in app.js.
+    return `<div class="dcard" data-dish-id="${escapeHtml(row.id ?? '')}" data-dish-name="${escapeHtml(row.name)}" data-blocked="${row.blocked ? '1' : '0'}">
+  <div class="dmain">
+    <div class="drow">${dot}<span class="dname">${escapeHtml(row.name)}</span>${price}</div>
+    <div class="dtags">${tags.join('')}</div>${why}
+  </div>
+  <div class="dact"></div>
 </div>`;
   });
   return `<div class="dcards">${head}${list.join('')}</div>`;

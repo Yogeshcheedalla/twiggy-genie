@@ -92,3 +92,24 @@ test('a refused tool call reads as refused, and the trace is one block', () => {
   assert.match(html, /refused/);
   assert.match(html, /1 dish/, 'a menu summary counts the dishes');
 });
+
+test('a dish row carries the control that adds it', () => {
+  const html = dishCards({
+    restaurant: { name: 'Chaat Hub 1' },
+    rows: [
+      { id: 'D0001', name: 'Lemon Rice', price: 228, veg_type: 'veg' },
+      { id: 'D0002', name: 'Chicken 65', price: 300, veg_type: 'nonveg', blocked: true, reason: 'not veg' },
+    ],
+  });
+  assert.match(html, /data-dish-id="D0001"/, 'the row knows which dish it is');
+  assert.match(html, /data-dish-name="Lemon Rice"/, 'and its name, for the toast');
+  assert.match(html, /class="dact"/, 'and has somewhere to put the control');
+  assert.match(html, /data-dish-id="D0002"[^>]*data-blocked="1"|data-blocked="1"[^>]*data-dish-id="D0002"/, 'a blocked dish is marked as such, so the row draws no Add');
+});
+
+test('a restaurant row is a way to open its menu', () => {
+  const html = restaurantCards([{ name: 'Sweet Corner 85', cuisine: 'South Indian', eta_minutes: 22 }]);
+  assert.match(html, /data-restaurant="Sweet Corner 85"/, 'the row knows which menu it opens');
+  assert.match(html, /tabindex="0"/, 'and can be reached from the keyboard');
+  assert.match(html, /menu ›/, 'and says so');
+});

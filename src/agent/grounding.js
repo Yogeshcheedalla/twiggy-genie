@@ -136,6 +136,7 @@ export function buildFacts(calls = []) {
             distance_km: result.distance_km ?? null,
           },
           dishes: (result.dishes ?? []).map((dish) => ({
+            id: dish.id ?? null,
             name: dish.name,
             price: dish.price,
             veg_type: dish.veg_type ?? null,

@@ -14,7 +14,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cartNotices, placeFailureMessage, noticeText, staleCartNotice, specialButtonState } from '../public/cart-view.js';
+import { cartNotices, placeFailureMessage, noticeText, staleCartNotice, specialButtonState, dishActionState } from '../public/cart-view.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -65,11 +65,29 @@ test('the panel is wired to those words', () => {
 
 test('the cart panel speaks to the user, not to whoever built it', () => {
   // The cart card carried a note under the place button explaining that the button
-  // gets a confirmation id from preview_order. That is how the code works, not
-  // something the person ordering needs to read.
-  const html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
-  assert.doesNotMatch(html, /preview_order/, 'no tool names on the page');
-  assert.doesNotMatch(html, /confirmation id/i, 'and no developer vocabulary under the place button');
+  // gets a confirmation id from preview_order, and a declined over-Rs-2,000 order
+  // said the same thing in a toast. That is how the code works, not something the
+  // person ordering needs to read, least of all at the moment something went wrong.
+  const page = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
+  const app = fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8');
+  for (const [where, text] of [['the page', page], ['the app copy', app]]) {
+    assert.doesNotMatch(text, /preview_order/, `${where} names no tools`);
+    assert.doesNotMatch(text, /confirmation id/i, `${where} has no developer vocabulary`);
+  }
+});
+
+test('a declined order says what happened, in the user\'s words', () => {
+  const app = fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8');
+  assert.match(app, /Nothing placed and nothing charged/, 'the toast says nothing was charged');
+  assert.doesNotMatch(app, /expires in 5 minutes/, 'and stops explaining the confirmation id');
+});
+
+test('a dish row offers Add, and the count once it is in the cart', () => {
+  assert.deepEqual(dishActionState({ qty: 0 }), { kind: 'add', qty: 0 });
+  assert.deepEqual(dishActionState({ qty: 2 }), { kind: 'stepper', qty: 2 }, 'one tap from 2 to 3');
+  assert.equal(dishActionState({ blocked: true, qty: 0 }).kind, 'blocked', 'a blocked dish has no control to press');
+  assert.equal(dishActionState({ blocked: true, qty: 2 }).kind, 'blocked');
+  assert.equal(dishActionState().kind, 'add', 'no cart yet is not a crash');
 });
 
 test('a cart left for days says how old it is instead of reading as live', () => {

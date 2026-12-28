@@ -2,7 +2,8 @@
 
 import { renderMarkdown } from './markdown.js';
 import { cardsHtml, traceHtml } from './chat-view.js';
-import { cartNotices, placeFailureMessage, noticeText, stepQty, canStep, staleCartNotice, specialButtonState } from './cart-view.js';
+import { cartNotices, placeFailureMessage, noticeText, stepQty, staleCartNotice, specialButtonState, dishActionState } from './cart-view.js';
+import { stepperNode, addNode } from './stepper.js';
 import { orderCardState } from './order-view.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -180,7 +181,10 @@ function addReply({ text, cards = null, trace = [] }) {
   bubble.innerHTML = renderMarkdown(text);
   say.append(bubble);
   const cardMarkup = cardsHtml(cards);
-  if (cardMarkup) say.insertAdjacentHTML('beforeend', cardMarkup);
+  if (cardMarkup) {
+    say.insertAdjacentHTML('beforeend', cardMarkup);
+    hydrateCards(say);
+  }
   const footMarkup = traceHtml(trace);
   if (footMarkup) say.insertAdjacentHTML('beforeend', footMarkup);
   wrap.append(say);
@@ -261,6 +265,7 @@ async function sendMessage(text) {
 function renderCart(cart) {
   lastCart = cart;
   applySpecialButton();
+  syncRowActions();
   const body = $('#cart-body');
   const totals = $('#cart-totals');
   body.innerHTML = '';
@@ -288,18 +293,8 @@ function renderCart(cart) {
     // +/- go through the same server path the chat uses (PATCH /api/cart/items/:id),
     // and the panel is redrawn from the server's answer: the totals, the delivery
     // fee, the tax and the budget warning are the server's, never the browser's.
-    const stepper = el('span', 'stepper');
-    const minus = el('button', 'step', '-');
-    minus.title = 'One fewer';
-    minus.disabled = !canStep(item.qty, -1);
-    minus.onclick = () => setQty(item.dish_id, stepQty(item.qty, -1));
-    const count = el('span', 'qty-num', String(item.qty));
-    const plus = el('button', 'step', '+');
-    plus.title = 'One more';
-    plus.disabled = !canStep(item.qty, 1);
-    plus.onclick = () => setQty(item.dish_id, stepQty(item.qty, 1));
-    stepper.append(minus, count, plus);
-    right.append(stepper);
+    // The same stepper the dish rows in the chat draw: one control, not two.
+    right.append(stepperNode(item.qty, { onStep: (delta) => setQty(item.dish_id, stepQty(item.qty, delta)) }));
     const rm = el('button', 'rm', '×');
     rm.title = 'Remove';
     rm.onclick = () => removeLine(item.dish_id);
@@ -391,6 +386,75 @@ async function refreshSpecial() {
   };
 }
 
+/* ------------------------------------------------ the rows you can act on -- */
+
+/**
+ * Add one dish from its row in the chat.
+ *
+ * The button is a second way into the same place the chat goes: POST /api/cart/items,
+ * where the diet, the allergens and the budget are checked before anything enters the
+ * cart. A button is not a bypass, so a refusal lands exactly where the chat's does -
+ * the panel's notice and a toast - with the rule that refused it.
+ */
+async function addDish(dishId, name) {
+  if (!dishId) return;
+  try {
+    const cart = await api('/api/cart/items', { method: 'POST', body: { dish_id: dishId, qty: 1 } });
+    placeFailure = '';
+    renderCart(cart);
+    const qty = (cart.items ?? []).find((item) => item.dish_id === dishId)?.qty ?? 0;
+    toast(`${name || 'That dish'} in the cart: ${qty}.`);
+  } catch (err) {
+    placeFailure = placeFailureMessage(err);
+    toast(err.message);
+    await refreshCart().catch(() => {});
+  }
+}
+
+/**
+ * Redraw the control on every dish row from the cart the server last returned:
+ * Add while the dish is out of the cart, the stepper once it is in. Nothing here
+ * counts anything itself - the quantity is the server's.
+ */
+function syncRowActions() {
+  for (const card of document.querySelectorAll('.dcard[data-dish-id]')) {
+    const dishId = card.dataset.dishId;
+    const slot = card.querySelector('.dact');
+    if (!dishId || !slot) continue;
+    const qty = (lastCart?.items ?? []).find((item) => item.dish_id === dishId)?.qty ?? 0;
+    const state = dishActionState({ blocked: card.dataset.blocked === '1', qty });
+    slot.textContent = '';
+    if (state.kind === 'add') {
+      slot.append(addNode('Add', { onAdd: () => addDish(dishId, card.dataset.dishName) }));
+    } else if (state.kind === 'stepper') {
+      slot.append(stepperNode(state.qty, { onStep: (delta) => setQty(dishId, stepQty(state.qty, delta)) }));
+    }
+  }
+}
+
+/** A restaurant row opens its menu by asking for it, exactly as typing the name would. */
+function hydrateCards(root) {
+  for (const card of root.querySelectorAll('.rcard[data-restaurant]')) {
+    if (card.dataset.bound === '1') continue;
+    card.dataset.bound = '1';
+    const open = () => askForMenu(card.dataset.restaurant);
+    card.addEventListener('click', open);
+    card.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        open();
+      }
+    });
+  }
+  syncRowActions();
+}
+
+/** What typing the restaurant's name would have done, without the typing. */
+function askForMenu(name) {
+  if (!name || $('#send').disabled) return;
+  sendMessage(name);
+}
+
 /** Change one line's quantity on the server, then draw whatever the server says. */
 async function setQty(dishId, qty) {
   try {
@@ -429,7 +493,7 @@ async function placeOrder() {
     if (preview.requires_explicit_ack) {
       const ok = confirm(`${preview.items.map((i) => `${i.qty} × ${i.name}`).join('\n')}\n\nTotal ${rupees(preview.totals.total)} — that is over ₹2,000. Place it?`);
       if (!ok) {
-        toast('Nothing placed. The confirmation id expires in 5 minutes.');
+        toast('Nothing placed and nothing charged. Confirm again if you still want it.');
         return;
       }
     }

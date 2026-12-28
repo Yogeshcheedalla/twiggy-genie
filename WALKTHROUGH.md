@@ -96,12 +96,16 @@ same 40 intents run in batches. Two runs, each recorded against the commit it ra
 | --- | --- | --- | --- | --- | --- | --- |
 | 25 Dec 2026 | `f416292` | 35/40 (87.5%) | 1 | 1.8 | 5,145ms | 37,969ms |
 | 28 Dec 2026 | `1ae8246` | 36/40 (90%) | 0 | 1.52 | 3,953ms | 37,900ms |
+| 28 Dec 2026 | `098efc8` | 36/40 (90%) | 0 | 1.7 | 5,254ms | 40,643ms |
 
 - Both runs cost $0 and that latency is round trips to the hosted database in Singapore,
   not query cost.
-- Neither row describes the current build: `1ae8246` is the last commit a full run is
-  recorded against. If a fresh run has not been made by the walkthrough, say that, and say
-  the figure will be added as a dated row - do not present 36/40 as today's number.
+- The newest row (`098efc8`) is the current build; the other two are history, kept because
+  the point is the trajectory and not a best-of. Groq was out of quota on that run: 31
+  intents answered by gemini, 9 by the stub planner, and the four failures are one intent
+  ("chinese food, I am allergic to soy") in four cities, where the reply says nothing
+  matched instead of naming the allergy. If a later run is made, add a row - do not
+  replace these.
 - Providers: 25 December was 11 groq, 23 gemini, 6 stub; 28 December was 20 groq, 19
   gemini, 1 stub.
 - 25 December, the five that fail: intent 1 (the turn fell through to the stub, which put
@@ -117,11 +121,11 @@ same 40 intents run in batches. Two runs, each recorded against the commit it ra
   absence blamed on the diet, which is not true, and the above-Rs-2,000 ask never
   reached).
 
-**Tests**: 139 across 20 files - 11 guardrail invariants, 5 conversation, 16 phrasing, 10
+**Tests**: 149 across 22 files - 11 guardrail invariants, 5 conversation, 16 phrasing, 10
 model chain, 16 grounding, 11 raw-payload, 5 Gemini, 5 empty-search, 4 prompt, 4 menu
 turns, 3 rule ids, 3 dish names, 5 daily special, 5 cart controls, 3 budget search, 2 demo
-reset, 6 markdown, 6 order card, 11 cart panel, 8 chat rows. The MCP smoke test drives the
-official client.
+reset, 6 markdown, 6 order card, 11 cart panel, 8 chat rows, 6 account history, 4 seeded
+demo order. The MCP smoke test drives the official client.
 
 ## The provider chain, because a judge will see it
 

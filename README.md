@@ -90,6 +90,16 @@ Seeded accounts, password `twiggy123`:
 | `nonveg@twiggy.test` | nonveg | peanut | Bengaluru |
 | `allergy@twiggy.test` | nonveg | shellfish, peanut, dairy | Chennai |
 
+**The veg demo carries one past order on purpose.** `npm run seed:demo-order` writes a
+single delivered order for `veg@twiggy.test`, dated three days back, with two dishes that
+profile allows. It is seeded, not placed: the rows are written directly and nothing is
+charged. The reason is the Profile panel - a freshly seeded app has no history at all, and
+a judge who opens the account view should see what the feature does rather than an empty
+box. It is dated in the past and marked delivered, so it cannot be mistaken for a live
+order or a stuck cart, and `npm run reset:demo` (`scripts/reset-demo.js`) removes it along
+with everything else the demo accounts accumulate. Nothing else about the demo accounts is
+touched by either script.
+
 ---
 
 ## Getting an MCP token
@@ -277,14 +287,24 @@ was deployed from, so a figure traces back to code and not just to a date.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 25 Dec 2026 | `f416292` | 40 | 35 | 87.5% | 1 | 1.8 | 5145ms | 37969ms | $0 |
 | 28 Dec 2026 | `1ae8246` | 40 | 36 | 90% | 0 | 1.52 | 3953ms | 37900ms | $0 |
+| 28 Dec 2026 | `098efc8` | 40 | 36 | 90% | 0 | 1.7 | 5254ms | 40643ms | $0 |
 
-Neither figure is a statement about the current build: `1ae8246` is the last commit a
-full run has been recorded against, and the next run is added here as its own dated row
-rather than replacing these. The build has moved since - see the AI usage log.
+Each row names the commit it ran against, so the newest row is the current build and the
+older ones are history. The build has moved a long way since `f416292` - see the AI usage
+log.
 
 Which leg of the provider chain answered is part of the result on a free tier: on 25
 December 11 turns went to groq, 23 to gemini and 6 to the stub planner; on 28 December,
 20 to groq, 19 to gemini and 1 to the stub.
+
+**28 December 2026, at `098efc8`** - the same 36 of 40, run after the day's UI work: the
+payload guard, the phone layout, the row controls and the account view. Groq was out of
+quota for the whole run, so 31 intents were answered by gemini and 9 by the stub planner.
+The four failures are one intent - "chinese food, I am allergic to soy" - in four cities
+(#10, #17, #31, #38): the catalogue has no Chinese dish the allergy allows there, and the
+reply says "Nothing matched chinese" instead of naming the allergy, which is the same
+class of defect the 25 December run recorded. No constraint was violated: nothing unsafe
+reached a cart, and no order went through without a confirmation.
 
 **28 December 2026, at `1ae8246`** - one more intent passes than on 25 December, and the
 constraint violation is gone. Four intents fail, and none of them is a safety rule
@@ -327,14 +347,14 @@ The agent reports that and offers an alternative, so the intent never reaches th
 above-Rs-2,000 path it was written to exercise. That path is covered directly by a test.
 
 ```bash
-npm test        # 139 tests across 20 files: 11 guardrail invariants (injection, allergen
+npm test        # 149 tests across 22 files: 11 guardrail invariants (injection, allergen
                 # inference, the budget refusal, high-value ack, confirmation replay,
                 # cart-changed, address immutability, one-restaurant rule), 5
                 # conversation, 16 phrasing, 10 model chain, 16 grounding, 11
                 # raw-payload, 5 Gemini, 5 empty-search, 4 prompt, 4 menu turns, 3
                 # rule ids, 3 dish names, 5 daily special, 5 cart controls, 3 budget
                 # search, 2 demo reset, 6 markdown, 6 order card, 11 cart panel, 8
-                # chat rows
+                # chat rows, 6 account history, 4 seeded demo order
 ```
 
 The conversation tests exist because the live app once answered every message with the

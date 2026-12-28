@@ -197,6 +197,8 @@ evals/budget-search.test.js  3 tests: the budget answered up front
 evals/chat-view.test.js      8 tests: the reply's rows as HTML, and the trace kept out of the chat
 evals/cart-view.test.js     11 tests: the panel's own words, the stepper, the stale cart
 evals/order-view.test.js     6 tests: what the live-order card says
+evals/order-history.test.js  6 tests: the account panel's rows, and what they must not print
+evals/demo-order.test.js     4 tests: the seeded past order is scoped, dated back, delivered
 ```
 
 ### Scripts and configuration
@@ -206,6 +208,7 @@ scripts/migrate.js       Applies schema.sql to whichever database is configured
 scripts/seed.js          Seeds the catalogue, sanitising descriptions on the way in
 scripts/mcp-smoke.js     Smoke test against a running server, official MCP client
 scripts/reset-demo.js    Clears the demo accounts' order history, keeps the catalogue and profiles
+scripts/seed-demo-order.js Writes one delivered past order for the veg demo, for the account view
 package.json             Scripts, and four runtime dependencies
 vercel.json              The serverless build and the catch-all route
 Dockerfile               Container fallback: SQLite on a volume

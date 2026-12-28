@@ -12,11 +12,13 @@
     "start": "node --env-file-if-exists=.env src/server.js",
     "migrate": "node scripts/migrate.js",
     "seed": "node scripts/seed.js",
+    "seed:demo-order": "node scripts/seed-demo-order.js",
     "setup": "node scripts/migrate.js && node scripts/seed.js",
     "eval": "node evals/run.js",
     "eval:live": "sh evals/live.sh",
     "mcp:smoke": "node scripts/mcp-smoke.js",
-    "test": "node --test evals/*.test.js"
+    "test": "node --test evals/*.test.js",
+    "reset:demo": "node scripts/reset-demo.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",

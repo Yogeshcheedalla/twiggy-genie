@@ -565,26 +565,49 @@ export function cardsFromFacts(facts) {
 }
 
 /**
- * A pipe table that only repeats the cards is noise: the same restaurants, in
- * worse shape, twice. Drop it and let the rows do the work.
+ * A list that only repeats the cards is noise: the same restaurants, in worse
+ * shape, twice. The live reply to "give me restaurants list" was ten bullet points
+ * naming each place, with the cards underneath saying the same thing and more.
+ *
+ * So a bullet list, a numbered list or a pipe table whose entries name at least two
+ * of the card rows is dropped. The sentences around it - the intro and the question
+ * - are the model's own words and stay.
  */
-export function stripRepeatedTable(text, cards) {
+function repeatsCards(block, names) {
+  const lower = block.toLowerCase();
+  let seen = 0;
+  for (const name of names) if (lower.includes(name)) seen += 1;
+  return seen >= 2;
+}
+
+export function stripRepeatedList(text, cards) {
   const names = new Set((cards?.rows ?? []).map((row) => String(row.name ?? '').toLowerCase()).filter(Boolean));
   if (!names.size) return String(text ?? '');
   const lines = String(text ?? '').split('\n');
   const kept = [];
   for (let i = 0; i < lines.length; i += 1) {
-    const isRow = lines[i].includes('|');
-    const isHeader = isRow && i + 1 < lines.length && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1]);
-    if (!isHeader) { kept.push(lines[i]); continue; }
-    let end = i + 2;
-    while (end < lines.length && lines[end].includes('|') && lines[end].trim()) end += 1;
-    const block = lines.slice(i, end).join('\n').toLowerCase();
-    let seen = 0;
-    for (const name of names) if (block.includes(name)) seen += 1;
-    if (seen >= 2) { i = end - 1; continue; }
+    const line = lines[i];
+    const isTable = line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1]);
+    const isList = /^\s*(?:[-*+\u2022]|\d{1,2}[.)])\s+/.test(line);
+    if (!isTable && !isList) { kept.push(line); continue; }
+    let end = isTable ? i + 2 : i;
+    while (end < lines.length && lines[end].trim()
+      && (isTable ? lines[end].includes('|') : /^\s*(?:[-*+\u2022]|\d{1,2}[.)])\s+/.test(lines[end]))) end += 1;
+    const block = lines.slice(i, end).join('\n');
+    if (repeatsCards(block, names)) { i = end - 1; continue; }
     kept.push(...lines.slice(i, end));
     i = end - 1;
   }
   return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** The one sentence to lead with when the list was the whole reply. */
+export function cardsLeadIn(cards) {
+  const n = cards?.rows?.length ?? 0;
+  if (!n) return '';
+  if (cards.kind === 'dishes') {
+    const where = cards.restaurant?.name ? ` at ${cards.restaurant.name}` : '';
+    return `Here is the menu${where}. Which dish shall I add?`;
+  }
+  return n === 1 ? 'Here is the one that fits. Shall I open its menu?' : `Here are the ${n} that fit. Which one shall I open?`;
 }

@@ -9,7 +9,7 @@ import { createToolset, TOOL_SPECS } from './tools.js';
 import { runStub } from './stub.js';
 import {
   buildFacts, factSheet, contradictions, answerFromFacts, stripRuleIds,
-  cardsFromFacts, payloadProblem, stripPayload, proseIsUsable, stripRepeatedTable,
+  cardsFromFacts, payloadProblem, stripPayload, proseIsUsable, stripRepeatedList, cardsLeadIn,
 } from './grounding.js';
 import { recordEvent } from '../services/audit.js';
 import { fence } from '../domain/injection.js';
@@ -183,9 +183,11 @@ export async function runAgent({ userId, profile, text, history = [], emit = () 
     }
 
     const cards = cardsFromFacts(facts);
-    // The cards carry the same rows in a readable shape, so a table repeating
-    // them would print every restaurant twice.
-    reply = stripRepeatedTable(reply, cards);
+    // The cards carry the same rows in a readable shape, so a list or table that
+    // repeats them would print every restaurant twice. If the list was the whole
+    // reply, one sentence leads into the cards instead of an empty bubble.
+    reply = stripRepeatedList(reply, cards);
+    if (cards && !proseIsUsable(reply)) reply = cardsLeadIn(cards);
 
     const model = modelFor(provider);
     return {

@@ -55,6 +55,11 @@ function answerWith(payload) {
   if (mode === 'echo') return payload;
   if (mode === 'fenced') return `Here you go:\n\n\`\`\`json\n${payload}\n\`\`\`\n\nAnything else?`;
   if (mode === 'prose-then-payload') return `These are the places that fit:\n\n${payload}\n\nWhich one shall I open for you?`;
+  if (mode === 'list-only') {
+    // What the model actually wrote on the live app: ten bullets, no other prose.
+    const { restaurants = [] } = JSON.parse(payload);
+    return restaurants.map((r) => `- **${r.name}** (${r.cuisine}, ${r.rating} stars, ${r.eta_minutes} min)`).join('\n');
+  }
   return 'plain answer';
 }
 
@@ -69,7 +74,7 @@ process.env.LLM_MODEL = 'test-model';
 const { createApp } = await import('../src/http/app.js');
 const { migrate, query } = await import('../src/db/index.js');
 const { createUser, issueToken } = await import('../src/services/accounts.js');
-const { payloadProblem, stripPayload } = await import('../src/agent/grounding.js');
+const { payloadProblem, stripPayload, stripRepeatedList, cardsLeadIn } = await import('../src/agent/grounding.js');
 
 await migrate();
 {
@@ -179,4 +184,43 @@ test('stripPayload keeps the words and drops the machine output', () => {
   assert.doesNotMatch(kept, /restaurants|rating|[{}\[\]]/);
   assert.match(kept, /Two good ones/);
   assert.match(kept, /Which one\?/);
+});
+
+/* ------------------------------------------- the same list, said once, well -- */
+
+test('a bullet list that repeats the cards is dropped; the sentences around it stay', () => {
+  const cards = { kind: 'restaurants', rows: [{ name: 'Sweet Corner 85' }, { name: 'Chaat Hub 1' }] };
+  const text = [
+    'Here are some restaurants in Bengaluru:',
+    '',
+    '- **Sweet Corner 85** (South Indian, 4.6 stars, 22 min)',
+    '- **Chaat Hub 1** (South Indian, 4.7 stars, 41 min)',
+    '',
+    'Which one would you like to see the menu for?',
+  ].join('\n');
+  const out = stripRepeatedList(text, cards);
+  assert.match(out, /Here are some restaurants in Bengaluru:/, 'the intro is the model and stays');
+  assert.match(out, /Which one would you like to see the menu for\?/, 'so is the question');
+  assert.doesNotMatch(out, /Sweet Corner 85|Chaat Hub 1/, 'the names are the cards job');
+});
+
+test('a list that is not the cards is left alone', () => {
+  const cards = { kind: 'restaurants', rows: [{ name: 'Sweet Corner 85' }, { name: 'Chaat Hub 1' }] };
+  const text = 'How it works:\n\n1. Pick a place\n2. Check the total\n3. Pay on delivery';
+  assert.equal(stripRepeatedList(text, cards), text);
+});
+
+test('when the list was the whole reply, one sentence leads into the cards', () => {
+  const cards = { kind: 'restaurants', rows: [{ name: 'A' }, { name: 'B' }, { name: 'C' }] };
+  assert.match(cardsLeadIn(cards), /Here are the 3 that fit/);
+  assert.match(cardsLeadIn({ kind: 'dishes', rows: [{ name: 'Idli' }], restaurant: { name: 'Dosa Co 25' } }), /menu at Dosa Co 25/);
+});
+
+test('a reply that was only a list still leaves the user a sentence', async () => {
+  mode = 'list-only';
+  const token = await user();
+  const final = await chat(token, 'give me restaurants list');
+  assert.ok(final.reply.trim().length > 10, `the bubble must not be empty: ${JSON.stringify(final.reply)}`);
+  assert.doesNotMatch(final.reply, /\{/, 'and must not be a payload');
+  assert.ok(final.cards?.rows?.length, 'the list itself is in the cards');
 });

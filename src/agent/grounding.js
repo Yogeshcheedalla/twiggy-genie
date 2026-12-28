@@ -28,6 +28,9 @@ export function buildFacts(calls = []) {
   // A search that came back empty because the kitchens are closed. The reason is a
   // fact of its own: the catalogue has the food, the hour does not.
   const closedNow = [];
+  // A search that found places, none of them inside the stated budget. The budget is
+  // the reason, and it belongs in the reply rather than at the checkout.
+  const overBudget = [];
   // A city the catalogue does not cover. Recorded separately from an empty
   // search, because the answer to the user is different in kind.
   const unserved = [];
@@ -81,6 +84,19 @@ export function buildFacts(calls = []) {
             when_open: whenOpen,
           });
         }
+        if (result.over_budget) {
+          for (const row of result.over_budget_options ?? []) rememberRestaurant(row);
+          overBudget.push({
+            city: result.applied_filters?.city ?? null,
+            budget: result.budget ?? null,
+            cheapest: result.cheapest ?? null,
+            options: (result.over_budget_options ?? []).slice(0, 3).map((r) => ({
+              name: r.name,
+              cuisine: r.cuisine ?? null,
+              cheapest_dish: r.cheapest_matching_dish ?? null,
+            })),
+          });
+        }
         const alternatives = result.alternatives ?? [];
         if (alternatives.length) {
           counts.alternatives += alternatives.length;
@@ -132,6 +148,7 @@ export function buildFacts(calls = []) {
   return {
     unserved,
     closedNow,
+    overBudget,
     restaurants: [...restaurants.values()],
     dishes: [...dishes.values()],
     cartLines,
@@ -157,6 +174,11 @@ export function factSheet(facts) {
   if (facts.unserved?.length) {
     const { city, served } = facts.unserved.at(-1);
     return `TOOL RESULT THIS TURN: Twiggy does not deliver in ${city ?? 'that city'} yet. The catalogue covers ${served.join(', ')}. There are no restaurants to offer in ${city ?? 'that city'}; say so plainly and name the cities Twiggy does serve. Do not offer a restaurant anywhere else as if it were nearby.`;
+  }
+  if (facts.overBudget?.length) {
+    const { city, budget, cheapest, options } = facts.overBudget.at(-1);
+    const rest = options.map((r) => `${r.name}${r.cheapest_dish != null ? ` (from Rs ${r.cheapest_dish})` : ''}`).join('; ');
+    return `TOOL RESULT THIS TURN: nothing in ${city ?? 'that city'} fits the Rs ${budget} budget in the profile. The cheapest that fits the rest of the request is ${cheapest?.name ?? 'unknown'} at Rs ${cheapest?.price ?? '?'}. Say plainly that the budget is the problem, name the cheapest, and offer either a cheaper dish or raising the budget. Do not offer a dish above the budget as if it fit. ${rest ? `Above the budget: ${rest}.` : ''}`;
   }
   if (facts.closedNow?.length) {
     const { city, opens_at, when_open } = facts.closedNow.at(-1);
@@ -299,6 +321,10 @@ export function answerFromFacts(facts, { city } = {}) {
   if (facts.orders.length) {
     const order = facts.orders.at(-1);
     return `Ordered. ${order.code}${order.restaurant ? ` from ${order.restaurant}` : ''}${order.total ? `, ${rupee(order.total)}` : ''}.`;
+  }
+  if (facts.overBudget?.length) {
+    const { city: where, budget, cheapest } = facts.overBudget.at(-1);
+    return `Nothing in ${where ?? city ?? 'that city'} fits a Rs ${budget} budget - the cheapest that fits the rest of your request is ${cheapest?.name ?? 'a place'} at Rs ${cheapest?.price ?? '?'}. Want me to look for something cheaper, or raise the budget?`;
   }
   if (facts.closedNow?.length) {
     const { city: where, opens_at, when_open } = facts.closedNow.at(-1);

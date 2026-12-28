@@ -241,6 +241,30 @@ export async function searchRestaurants(options = {}) {
     }
   }
 
+  // A stated budget is part of the question, not only of the checkout. Offering a
+  // Rs 272 dosa to a user whose profile says Rs 1 reads as the budget rule not
+  // working at all, even though preview_order would refuse it later. When nothing
+  // fits, say that and name the cheapest, so the reply has something true to say.
+  const budget = Number(profile.budget ?? 0) || null;
+  if (budget && trimmed.length) {
+    const affordable = trimmed.filter((r) => Number(r.cheapest_matching_dish) <= budget);
+    if (!affordable.length) {
+      const cheapest = trimmed.reduce((a, b) => (Number(a.cheapest_matching_dish) <= Number(b.cheapest_matching_dish) ? a : b));
+      return {
+        restaurants: [],
+        count: 0,
+        over_budget: true,
+        budget,
+        cheapest: { name: cheapest.name, price: cheapest.cheapest_matching_dish, eta_minutes: cheapest.eta_minutes },
+        over_budget_options: trimmed.slice(0, 3),
+        applied_filters: {
+          city: cityName, cuisine, text: searchText, max_price, min_price, min_rating, max_eta_minutes, diet, exclude_allergens: allergens, open_only, budget,
+        },
+        note: `Nothing here fits a Rs ${budget} budget. The cheapest that fits the rest of the request is ${cheapest.name} at Rs ${cheapest.cheapest_matching_dish}.`,
+      };
+    }
+  }
+
   return {
     restaurants: trimmed,
     count: trimmed.length,

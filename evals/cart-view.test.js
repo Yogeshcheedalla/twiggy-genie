@@ -14,7 +14,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cartNotices, placeFailureMessage } from '../public/cart-view.js';
+import { cartNotices, placeFailureMessage, noticeText } from '../public/cart-view.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -44,6 +44,15 @@ test('a failure with no message still says something true', () => {
   const shown = placeFailureMessage(new Error(''));
   assert.match(shown, /Nothing was ordered/);
   assert.ok(shown.trim().length > 10);
+});
+
+test('a refusal survives the cart refresh that follows it', () => {
+  // The first version of this fix set the line and then a refreshCart() in the
+  // finally block cleared it, so the panel went blank a second after the click.
+  const failure = placeFailureMessage(new Error('Sweet Corner 85 is closed right now (10:00-23:00).'));
+  assert.match(noticeText({ cartLines: [], placeFailure: failure }), /Nothing was ordered/);
+  assert.match(noticeText({ cartLines: ['Sweet Corner 85 is closed right now.'], placeFailure: failure }), /closed right now\.[\s\S]*Nothing was ordered/);
+  assert.equal(noticeText({ cartLines: [], placeFailure: '' }), '');
 });
 
 test('the panel is wired to those words', () => {

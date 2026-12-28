@@ -1,7 +1,7 @@
 /* Twiggy Genie UI. No framework, no build step: fetch, DOM, one SSE reader. */
 
 import { renderMarkdown } from './markdown.js';
-import { cartNotices, placeFailureMessage } from './cart-view.js';
+import { cartNotices, placeFailureMessage, noticeText } from './cart-view.js';
 import { orderCardState } from './order-view.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -245,7 +245,7 @@ function renderCart(cart) {
   // The cart's own warnings (a closed kitchen, a line that no longer passes the
   // profile rules) belong in the panel, not in a toast that disappears before the
   // user has read it. This is what made a refused order look like a dead button.
-  showNotice(cartNotices(cart).join(' '));
+  showNotice(cartNotices(cart));
 
   if (!cart || !cart.items?.length) {
     body.className = 'muted';
@@ -291,10 +291,13 @@ function row(label, value) {
   return line;
 }
 
+/** The refusal from the last attempt, kept until the next one. */
+let placeFailure = '';
+
 /** One line of context under the totals: why the button will refuse, or why it did. */
-function showNotice(message) {
+function showNotice(cartLines = []) {
   const node = $('#cart-notice');
-  const text = String(message ?? '').trim();
+  const text = noticeText({ cartLines, placeFailure });
   node.textContent = text;
   node.classList.toggle('hidden', !text);
 }
@@ -307,6 +310,7 @@ async function refreshCart() {
 /** The human path through the same capability: preview, then place with the id. */
 async function placeOrder() {
   const button = $('#btn-place');
+  placeFailure = '';
   button.disabled = true;
   button.textContent = 'Getting a confirmation…';
   try {
@@ -326,11 +330,12 @@ async function placeOrder() {
     });
     if (!placed.ok) throw Object.assign(new Error(placed.error.message), { code: placed.error.code });
     toast(`Ordered ${placed.order.code} — arriving in about ${placed.order.eta_minutes} minutes.`);
-    showNotice('');
+    placeFailure = '';
     await refreshCart();
     await refreshOrder();
   } catch (err) {
-    showNotice(placeFailureMessage(err));
+    placeFailure = placeFailureMessage(err);
+    showNotice(cartNotices(await api('/api/cart').catch(() => null)));
     toast(err.message);
   } finally {
     button.textContent = 'Preview & place order';

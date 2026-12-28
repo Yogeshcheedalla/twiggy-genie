@@ -27,3 +27,13 @@ export function placeFailureMessage(err) {
   if (!message) return 'That did not go through. Nothing was ordered.';
   return `${message.replace(/\s*$/, '')} Nothing was ordered.`;
 }
+
+/**
+ * The single line the panel shows: the cart's own warnings, then why the last
+ * attempt was refused. Both matter, and the refusal must survive the cart refresh
+ * that follows a failed place - the first version of this fix let that refresh
+ * clear it, so the panel went blank again a second after the click.
+ */
+export function noticeText({ cartLines = [], placeFailure = '' } = {}) {
+  return [...cartLines, placeFailure].map((line) => String(line ?? '').trim()).filter(Boolean).join(' ');
+}

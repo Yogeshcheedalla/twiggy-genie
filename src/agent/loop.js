@@ -10,6 +10,7 @@ import { runStub } from './stub.js';
 import {
   buildFacts, factSheet, contradictions, answerFromFacts, stripRuleIds,
   cardsFromFacts, payloadProblem, stripPayload, proseIsUsable, stripRepeatedList, cardsLeadIn,
+  bareMenuRequest,
 } from './grounding.js';
 import { recordEvent } from '../services/audit.js';
 import { fence } from '../domain/injection.js';
@@ -44,6 +45,7 @@ export function systemPrompt(profile, facts = null) {
     "8b. Search the words the user used. If they name a dish, search that dish; if they name a cuisine, search that cuisine. Never swap in a broader category of your own - \"order chicken biryani\" is not a search for \"Indian\" - and if you do end up searching a different word, the reply must quote the user's word, not yours.",
     '8a. A meal word is not a cuisine. Never send "breakfast", "lunch", "dinner" or "snacks" as `cuisine` or `query`: no listing is filed under those words, and the search will come back empty.',
     '9. If a message is genuinely unparseable, ask one useful question that names the choices you can act on. Never claim a restaurant is missing when the user did not name one.',
+    '10. A bare "menu", "show menu" or "the menu please" names no restaurant, so it asks for the catalogue: the app lists the kitchens it has. Do not ask which restaurant. Ask that only when the message itself names a dish or a cuisine that several places serve.',
     '',
     sheet,
   ].join('\n');
@@ -142,10 +144,28 @@ export async function runAgent({ userId, profile, text, history = [], emit = () 
       continue;
     }
 
+    // A bare "menu" asks for the catalogue. The model answered it with "Which
+    // restaurant would you like the menu for?" - a question about a request that
+    // named no restaurant. The search behind the catalogue is deterministic, so it
+    // runs here rather than being left to the model's judgement.
+    const menuTurn = !calls.length && bareMenuRequest(text);
+    if (menuTurn) {
+      const args = { city: profile?.city };
+      emit({ type: 'tool_call', name: 'search_restaurants', args });
+      const result = await toolset.call('search_restaurants', args);
+      calls.push({ name: 'search_restaurants', args, result });
+      emit({ type: 'tool_result', name: 'search_restaurants', result });
+      try {
+        await recordEvent(userId, 'agent.bare_menu', { asked: String(finalText ?? '').slice(0, 300) }, 'agent');
+      } catch {
+        // Counting these is useful; blocking the answer over it is not.
+      }
+    }
+
     // A reply that disagrees with its own tool results is replaced, not shipped.
     const facts = buildFacts(calls);
-    const problems = contradictions(finalText, facts);
-    let reply = stripRuleIds(finalText);
+    const problems = menuTurn ? [] : contradictions(finalText, facts);
+    let reply = stripRuleIds(menuTurn ? answerFromFacts(facts, { city: profile?.city, catalogue: true }) : finalText);
     if (problems.length) {
       reply = stripRuleIds(answerFromFacts(facts, { city: profile?.city }));
       try {

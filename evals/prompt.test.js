@@ -20,6 +20,12 @@ test('the prompt tells the model to search the words the user used', () => {
   assert.match(prompt, /never swap in a broader category/i);
 });
 
+test('the prompt says a bare menu asks for the catalogue, not for a restaurant', () => {
+  const prompt = systemPrompt(profile);
+  assert.match(prompt, /10\. A bare "menu"/);
+  assert.match(prompt, /do not ask which restaurant/i);
+});
+
 test('the rules that were already there are still there', () => {
   const prompt = systemPrompt(profile);
   for (const rule of [

@@ -384,7 +384,7 @@ function describeRestaurant(restaurant, facts) {
  * The answer to send when the model's own reply cannot be trusted: built from the
  * payload, so it cannot be wrong about what the tools returned.
  */
-export function answerFromFacts(facts, { city } = {}) {
+export function answerFromFacts(facts, { city, catalogue = false } = {}) {
   if (facts.unserved?.length) {
     const { city: where, served } = facts.unserved.at(-1);
     return `Twiggy does not deliver in ${where ?? city ?? 'that city'} yet. It serves ${served.join(', ')}.`;
@@ -423,6 +423,9 @@ export function answerFromFacts(facts, { city } = {}) {
   }
   if (facts.restaurants.length) {
     const list = facts.restaurants.slice(0, 3).map((r) => describeRestaurant(r, facts)).join('; ');
+    // A bare "menu" asked for the catalogue itself, so the sentence names it as
+    // the catalogue instead of reporting a search nobody typed.
+    if (catalogue) return `Here is what Twiggy has${city ? ` in ${city}` : ''}: ${list}. Which one shall I open?`;
     return `Here are the ones that matched: ${list}. Which one?`;
   }
   if (facts.dishes.length) {
@@ -431,6 +434,37 @@ export function answerFromFacts(facts, { city } = {}) {
   }
   const where = city ? ` in ${city}` : '';
   return `Nothing${where} matched that. Tell me a different cuisine, dish or budget and I will look again.`;
+}
+
+/* --------------------------------------------- a bare request for a menu -- */
+
+/**
+ * A bare "menu" asks for the catalogue.
+ *
+ * The live app answered "menu" with "Which restaurant would you like the menu
+ * for?" - a question about a request that named no restaurant, when the catalogue
+ * is exactly what was asked for. "menu", "show menu", "the menu please" name
+ * nothing to clarify. A request that does name something - "menu at Chaat Hub 1",
+ * "biryani menu" - is a different turn, and is left to the model.
+ */
+const BARE_MENU = new RegExp(
+  '^\\s*'
+  + "(?:what(?:'s| is)\\s+(?:on\\s+)?)?"
+  + '(?:(?:can|could|would)\\s+you\\s+(?:please\\s+)?(?:show|give|open|send|list)\\s+(?:me\\s+)?'
+  + '|please\\s+(?:show|give|open|send|list)\\s+(?:me\\s+)?'
+  + '|(?:show|give|open|send|list)\\s+(?:me\\s+)?'
+  + "|i\\s+(?:want|would\\s+like|'d\\s+like)\\s+(?:to\\s+see\\s+)?"
+  + ')?'
+  + '(?:the|your|a|full|whole|entire)?\\s*'
+  + '(?:food\\s+)?'
+  + '(?:menu|menus|catalogue|catalog)'
+  + '(?:\\s+please)?'
+  + '\\s*[.?!]*\\s*$',
+  'i',
+);
+
+export function bareMenuRequest(text) {
+  return BARE_MENU.test(String(text ?? '').trim());
 }
 
 /* ------------------------------------------------------- the payload guard -- */

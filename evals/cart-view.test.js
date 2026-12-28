@@ -63,6 +63,15 @@ test('the panel is wired to those words', () => {
   assert.match(app, /placeFailureMessage\(/, 'a refused place writes its reason into the panel');
 });
 
+test('the cart panel speaks to the user, not to whoever built it', () => {
+  // The cart card carried a note under the place button explaining that the button
+  // gets a confirmation id from preview_order. That is how the code works, not
+  // something the person ordering needs to read.
+  const html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
+  assert.doesNotMatch(html, /preview_order/, 'no tool names on the page');
+  assert.doesNotMatch(html, /confirmation id/i, 'and no developer vocabulary under the place button');
+});
+
 test('a cart left for days says how old it is instead of reading as live', () => {
   const now = Date.parse('2026-12-28T10:00:00+05:30');
   assert.equal(staleCartNotice('2026-12-28T09:00:00+05:30', now), '', 'an hour old is not stale');

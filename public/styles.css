@@ -275,12 +275,11 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
     border-left: 0; border-bottom: 1px solid var(--line); padding: 10px 12px; gap: 10px;
   }
   /* The strip is small, so the cart gives up what a phone does not need: the
-     delivery/tax breakdown and the note about confirmation ids. The total and the
-     button are the two things it is for. */
+     delivery/tax breakdown. The total and the button are the two things it is
+     for. */
   .side .card { padding: 10px 11px; }
   .side .card-head { margin-bottom: 6px; }
   .side .totals .row2 { display: none; }
-  .side .fine { display: none; }
   .side .line { padding: 5px 0; font-size: 13px; }
   .side .wide { margin-top: 8px; padding: 9px 14px; }
   .topbar .ghost { white-space: nowrap; padding: 6px 9px; font-size: 12.5px; }

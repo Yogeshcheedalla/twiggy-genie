@@ -171,3 +171,14 @@ test('a restaurant with no price and no menu is named without inventing either',
   assert.doesNotMatch(answer, /\? min/);
   assert.match(answer, /Sweet Corner 85/);
 });
+
+test('a turn that opened a menu draws the dishes, not the restaurant row', async () => {
+  const { cardsFromFacts } = await import('../src/agent/grounding.js');
+  const cards = cardsFromFacts(buildFacts([SEARCH, MENU]));
+  assert.equal(cards.kind, 'dishes', 'the menu is what the user asked for');
+  assert.equal(cards.restaurant.name, 'Sweet Corner 85');
+  assert.ok(cards.rows.some((row) => row.name === 'Masala Dosa'), 'the dish rows come from the menu');
+  assert.ok(cards.rows.some((row) => row.blocked), 'and a refused dish is carried, so the row can explain it');
+  const searchOnly = cardsFromFacts(buildFacts([SEARCH]));
+  assert.equal(searchOnly.kind, 'restaurants', 'a search on its own still draws restaurants');
+});

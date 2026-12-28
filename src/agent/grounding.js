@@ -535,6 +535,17 @@ export function proseIsUsable(text) {
  * these say what it found.
  */
 export function cardsFromFacts(facts) {
+  // A turn that opened a menu is about that menu. The search row behind it would
+  // draw a restaurant card with no dishes on it, which is not what the user asked
+  // for, so the menu wins.
+  const menu = (facts.menus ?? []).at(-1);
+  if (menu?.dishes?.length) {
+    return {
+      kind: 'dishes',
+      restaurant: menu.restaurant,
+      rows: menu.dishes.slice(0, 14),
+    };
+  }
   const matched = facts.restaurants.filter((r) => !r.alternative_for);
   const alternatives = facts.restaurants.filter((r) => r.alternative_for);
   const restaurants = (matched.length ? matched : alternatives).slice(0, 8);
@@ -551,14 +562,6 @@ export function cardsFromFacts(facts) {
         opens_now: r.opens_now !== false,
         alternative_for: r.alternative_for ?? null,
       })),
-    };
-  }
-  const menu = (facts.menus ?? []).at(-1);
-  if (menu?.dishes?.length) {
-    return {
-      kind: 'dishes',
-      restaurant: menu.restaurant,
-      rows: menu.dishes.slice(0, 14),
     };
   }
   return null;

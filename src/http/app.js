@@ -7,7 +7,7 @@ import { newId } from '../lib/ids.js';
 import { nowIso } from '../lib/time.js';
 import { DIETS } from '../domain/policy.js';
 import { normaliseCity } from '../domain/geo.js';
-import { createUser, findUserByEmail, verifyPassword, getProfile, updateProfile, issueToken, resolveToken, bearerFrom, revokeToken } from '../services/accounts.js';
+import { createUser, findUserByEmail, verifyPassword, getProfile, updateProfile, issueToken, resolveToken, bearerFrom, revokeToken, maybePruneEvalUsers } from '../services/accounts.js';
 import { searchRestaurants, getMenu } from '../services/catalog.js';
 import { getDailySpecial } from '../services/daily.js';
 import { addToCart, getCartView, updateLine, removeLine, clearCart, CartError } from '../services/cart.js';
@@ -125,6 +125,9 @@ export function createApp() {
     const city = normaliseCity(body.city ?? 'Bengaluru');
     const budget = body.budget != null && body.budget !== '' ? Number(body.budget) : null;
     if (!Number.isFinite(Number(budget ?? 0))) return fail(res, 400, 'INVALID_BUDGET', 'budget must be a number');
+    // The eval path cleans up after itself: an account nobody signs into again should
+    // not sit in the database for ever.
+    await maybePruneEvalUsers().catch(() => {});
     const email = `eval-${crypto.randomBytes(6).toString('hex')}@twiggy.test`;
     const user = await createUser({
       email,

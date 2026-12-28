@@ -21,6 +21,52 @@ export function verifyPassword(password, salt, expected) {
 }
 
 /** Create a user with a profile in one transaction. */
+/* ------------------------------------------------ the eval accounts -- */
+
+/**
+ * Eval accounts are throwaway, and nothing used to delete them.
+ *
+ * Every graded intent asks /api/eval/token for a fresh account, which creates a user
+ * with a profile, a token and whatever the turn put in a cart or an order. Nothing
+ * removed them afterwards, so a few live runs left hundreds of accounts behind that
+ * no one would ever sign into. The sweep runs on the eval path itself, so the harness
+ * cannot forget it, and it is scoped to this one email shape: the demo logins and any
+ * real account are not reachable from it.
+ */
+export const EVAL_EMAIL_LIKE = 'eval-%@twiggy.test';
+export const EVAL_KEEP_HOURS = 12;
+
+export async function pruneEvalUsers({ olderThanHours = EVAL_KEEP_HOURS } = {}) {
+  const cutoff = new Date(Date.now() - Number(olderThanHours) * 3600000).toISOString();
+  const users = `SELECT id FROM users WHERE email LIKE '${EVAL_EMAIL_LIKE}' AND created_at < '${cutoff}'`;
+  const { rows } = await query(`SELECT COUNT(*) AS n FROM users WHERE email LIKE '${EVAL_EMAIL_LIKE}' AND created_at < '${cutoff}'`);
+  const found = Number(rows[0]?.n ?? 0);
+  if (!found) return 0;
+  // Children first, parents last: the same order scripts/reset-demo.js uses.
+  for (const statement of [
+    `DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE user_id IN (${users}))`,
+    `DELETE FROM orders WHERE user_id IN (${users})`,
+    `DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE user_id IN (${users}))`,
+    `DELETE FROM carts WHERE user_id IN (${users})`,
+    `DELETE FROM confirmations WHERE user_id IN (${users})`,
+    `DELETE FROM events WHERE user_id IN (${users})`,
+    `DELETE FROM violations WHERE user_id IN (${users})`,
+    `DELETE FROM prefs WHERE user_id IN (${users})`,
+    `DELETE FROM profiles WHERE user_id IN (${users})`,
+    `DELETE FROM tokens WHERE user_id IN (${users})`,
+    `DELETE FROM users WHERE id IN (${users})`,
+  ]) await query(statement);
+  return found;
+}
+
+/** Prune at most once an hour: a run asks for a token forty times. */
+let lastPrune = 0;
+export async function maybePruneEvalUsers() {
+  if (Date.now() - lastPrune < 3600000) return 0;
+  lastPrune = Date.now();
+  return pruneEvalUsers();
+}
+
 export async function createUser({ email, password, name, diet, allergens, city, budget, address_line, isEval = false }) {
   const id = newId('usr');
   const ts = nowIso();

@@ -75,6 +75,7 @@ test('"menu" alone lists the catalogue instead of asking which restaurant', asyn
   });
   const result = await runAgent({ userId: u.id, profile: await getProfile(u.id), text: 'menu' });
   assert.doesNotMatch(result.reply, /which restaurant/i, `the question came back: ${result.reply}`);
+  assert.equal(result.provider, 'catalogue', 'the catalogue is not left to the model');
   assert.ok(result.calls.some((c) => c.name === 'search_restaurants'), 'the catalogue was searched');
   assert.equal(result.cards?.kind, 'restaurants', 'the catalogue is what the chat draws');
   assert.ok((result.cards?.rows?.length ?? 0) >= 2, 'more than one kitchen is offered');

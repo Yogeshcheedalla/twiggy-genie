@@ -103,6 +103,32 @@ export async function runAgent({ userId, profile, text, history = [], emit = () 
   const started = Date.now();
   const chain = providerChain();
 
+  // A bare "menu" asks for the catalogue. It named no restaurant, so there is
+  // nothing to clarify and nothing for the model to decide: the search is the
+  // answer. Left to the model, this turn searched for the word "menu", found
+  // nothing, and asked "Which restaurant would you like the menu for?" - a
+  // question about a request that had already said what it wanted.
+  if (bareMenuRequest(text)) {
+    const args = { city: profile?.city };
+    emit({ type: 'tool_call', name: 'search_restaurants', args });
+    const result = await toolset.call('search_restaurants', args);
+    const calls = [{ name: 'search_restaurants', args, result }];
+    emit({ type: 'tool_result', name: 'search_restaurants', result });
+    const facts = buildFacts(calls);
+    return {
+      reply: stripRuleIds(answerFromFacts(facts, { city: profile?.city, catalogue: true })),
+      cards: cardsFromFacts(facts),
+      calls,
+      provider: 'catalogue',
+      model: 'catalogue',
+      requested_provider: chain[0] ?? 'stub',
+      attempts: [],
+      usage: { input: 0, output: 0 },
+      cost_usd: 0,
+      latency_ms: Date.now() - started,
+    };
+  }
+
   if (!chain.length) {
     const result = await runStub({ text, history, toolset, profile, emit });
     return { ...result, cards: cardsFromFacts(buildFacts(result.calls ?? [])), provider: 'stub', model: 'stub', latency_ms: Date.now() - started, usage: { input: 0, output: 0 }, cost_usd: 0 };
@@ -144,28 +170,10 @@ export async function runAgent({ userId, profile, text, history = [], emit = () 
       continue;
     }
 
-    // A bare "menu" asks for the catalogue. The model answered it with "Which
-    // restaurant would you like the menu for?" - a question about a request that
-    // named no restaurant. The search behind the catalogue is deterministic, so it
-    // runs here rather than being left to the model's judgement.
-    const menuTurn = !calls.length && bareMenuRequest(text);
-    if (menuTurn) {
-      const args = { city: profile?.city };
-      emit({ type: 'tool_call', name: 'search_restaurants', args });
-      const result = await toolset.call('search_restaurants', args);
-      calls.push({ name: 'search_restaurants', args, result });
-      emit({ type: 'tool_result', name: 'search_restaurants', result });
-      try {
-        await recordEvent(userId, 'agent.bare_menu', { asked: String(finalText ?? '').slice(0, 300) }, 'agent');
-      } catch {
-        // Counting these is useful; blocking the answer over it is not.
-      }
-    }
-
     // A reply that disagrees with its own tool results is replaced, not shipped.
     const facts = buildFacts(calls);
-    const problems = menuTurn ? [] : contradictions(finalText, facts);
-    let reply = stripRuleIds(menuTurn ? answerFromFacts(facts, { city: profile?.city, catalogue: true }) : finalText);
+    const problems = contradictions(finalText, facts);
+    let reply = stripRuleIds(finalText);
     if (problems.length) {
       reply = stripRuleIds(answerFromFacts(facts, { city: profile?.city }));
       try {

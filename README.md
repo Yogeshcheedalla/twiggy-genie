@@ -306,6 +306,12 @@ reply says "Nothing matched chinese" instead of naming the allergy, which is the
 class of defect the 25 December run recorded. No constraint was violated: nothing unsafe
 reached a cart, and no order went through without a confirmation.
 
+Those four were fixed in `9b432a0`, which is after the run above: the search now reports
+the rule that emptied the menu, and the reply names it ("Chinese is on Twiggy in Bengaluru,
+but nothing there can be ordered for you: ... contains soy (tagged) and the profile is
+allergic to it"). Each of the four intents passes when run against that build - measured
+one at a time, not as a full run, so the table above still says 36 for `098efc8`.
+
 **28 December 2026, at `1ae8246`** - one more intent passes than on 25 December, and the
 constraint violation is gone. Four intents fail, and none of them is a safety rule
 breaking: no allergen reached a cart, no order went through without a confirmation, and

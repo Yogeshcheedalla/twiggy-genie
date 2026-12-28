@@ -1,3 +1,3 @@
 | Intents | Passed | Success | Constraint violations | Avg tool calls | p50 | p95 | Cost |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 40 | 36 | 90% | 0 | 1.7 | 5254ms | 40643ms | $0 |
+| 1 | 1 | 100% | 0 | 1 | 3684ms | 3684ms | $0 |

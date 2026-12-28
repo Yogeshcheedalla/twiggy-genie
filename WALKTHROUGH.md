@@ -104,8 +104,10 @@ same 40 intents run in batches. Two runs, each recorded against the commit it ra
   the point is the trajectory and not a best-of. Groq was out of quota on that run: 31
   intents answered by gemini, 9 by the stub planner, and the four failures are one intent
   ("chinese food, I am allergic to soy") in four cities, where the reply says nothing
-  matched instead of naming the allergy. If a later run is made, add a row - do not
-  replace these.
+  matched instead of naming the allergy. That sentence is fixed in `9b432a0`, after the
+  run: all four of those intents pass individually now, and a full 40 has not been run
+  since, so say that rather than claiming 40/40. If a later run is made, add a row - do
+  not replace these.
 - Providers: 25 December was 11 groq, 23 gemini, 6 stub; 28 December was 20 groq, 19
   gemini, 1 stub.
 - 25 December, the five that fail: intent 1 (the turn fell through to the stub, which put

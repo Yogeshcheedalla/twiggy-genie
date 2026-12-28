@@ -7,7 +7,7 @@
 import { providerChain, modelFor, callModel, estimateCost } from './providers.js';
 import { createToolset, TOOL_SPECS } from './tools.js';
 import { runStub } from './stub.js';
-import { buildFacts, factSheet, contradictions, answerFromFacts } from './grounding.js';
+import { buildFacts, factSheet, contradictions, answerFromFacts, stripRuleIds } from './grounding.js';
 import { recordEvent } from '../services/audit.js';
 import { fence } from '../domain/injection.js';
 
@@ -141,9 +141,9 @@ export async function runAgent({ userId, profile, text, history = [], emit = () 
     // A reply that disagrees with its own tool results is replaced, not shipped.
     const facts = buildFacts(calls);
     const problems = contradictions(finalText, facts);
-    let reply = finalText;
+    let reply = stripRuleIds(finalText);
     if (problems.length) {
-      reply = answerFromFacts(facts, { city: profile?.city });
+      reply = stripRuleIds(answerFromFacts(facts, { city: profile?.city }));
       try {
         await recordEvent(userId, 'agent.contradiction', {
           problems,

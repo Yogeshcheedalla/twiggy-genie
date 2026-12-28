@@ -178,6 +178,26 @@ export function buildFacts(calls = []) {
   };
 }
 
+/**
+ * Rule ids are for the ledger and the logs, never for the user.
+ *
+ * A reply on the live app read "Peanut Chikki is blocked because it contains peanuts
+ * (ALLERGEN_TAGGED)". The model had seen the id in a tool result and echoed it. The
+ * id still goes into the violations ledger and the events - only the sentence the
+ * user reads is cleaned.
+ */
+const RULE_ID = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){1,}\b/g;
+
+export function stripRuleIds(text) {
+  return String(text ?? '')
+    .replace(/\s*\(\s*[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){1,}\s*\)/g, '')
+    .replace(RULE_ID, '')
+    .replace(/\(\s*\)/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([.,;:!?])/g, '$1')
+    .trim();
+}
+
 /** True when the tools returned nothing at all this turn. */
 export function factsAreEmpty(facts) {
   return !facts.restaurants.length && !facts.dishes.length && !facts.orders.length && !facts.totals.length;

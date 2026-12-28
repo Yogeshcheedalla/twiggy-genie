@@ -9,7 +9,11 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { restaurantCards, dishCards, cardsHtml, traceLine, traceHtml } from '../public/chat-view.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { restaurantCards, dishCards, cardsHtml } from '../public/chat-view.js';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
 
 const ROWS = [
   { name: 'Sweet Corner 85', cuisine: 'South Indian', rating: 4.6, distance_km: 1.2, eta_minutes: 22, from: 272 },
@@ -66,43 +70,6 @@ test('cards render only when there is something to render', () => {
   assert.match(cardsHtml({ kind: 'restaurants', rows: ROWS }), /rcard/);
 });
 
-test('the tool trace is a quiet line, not the payload', () => {
-  const html = traceLine({
-    type: 'tool_result',
-    name: 'search_restaurants',
-    result: { ok: true, count: 10, restaurants: [{ name: 'Sweet Corner 85', cheapest_matching_dish: 272 }] },
-  });
-  assert.match(html, /class="tline"/);
-  assert.match(html, /search_restaurants/);
-  assert.match(html, /10 places/);
-  // Quiet means the visible line says nothing machine-shaped: the payload is only
-  // inside the collapsed toggle, which is what a footnote is for.
-  const visible = html.split('<details')[0];
-  assert.doesNotMatch(visible, /cheapest_matching_dish|"name"|[{}\[\]]/, 'the visible line stays human');
-  assert.match(html, /<details[\s\S]*cheapest_matching_dish[\s\S]*<\/details>/, 'the payload is still reachable, folded away');
-});
-
-test('a refused tool call reads as refused, and the trace is one block', () => {
-  const html = traceHtml([
-    { type: 'tool_result', name: 'add_to_cart', result: { ok: false, error: { code: 'ALLERGEN', message: 'Peanut Chikki contains peanut' } } },
-    { type: 'tool_result', name: 'get_menu', result: { ok: true, dishes: [{ name: 'Idli', price: 80 }] } },
-  ]);
-  assert.match(html, /class="footnote"/);
-  assert.equal((html.match(/class="tline"/g) ?? []).length, 2);
-  assert.match(html, /refused/);
-  assert.match(html, /1 dish/, 'a menu summary counts the dishes');
-});
-
-test('a call and its result are one line, not two', () => {
-  const html = traceHtml([
-    { type: 'tool_call', name: 'search_restaurants', args: { city: 'Bengaluru' } },
-    { type: 'tool_result', name: 'search_restaurants', result: { ok: true, count: 10, restaurants: [] } },
-  ]);
-  assert.equal((html.match(/class="tline"/g) ?? []).length, 1, 'one call, one line');
-  assert.match(html, /1 tool call/, 'and the label counts calls');
-  assert.match(html, /10 places/, 'the line carries the result, not the empty call');
-});
-
 test('a dish row carries the control that adds it', () => {
   const html = dishCards({
     restaurant: { name: 'Chaat Hub 1' },
@@ -122,4 +89,12 @@ test('a restaurant row is a way to open its menu', () => {
   assert.match(html, /data-restaurant="Sweet Corner 85"/, 'the row knows which menu it opens');
   assert.match(html, /tabindex="0"/, 'and can be reached from the keyboard');
   assert.match(html, /menu ›/, 'and says so');
+});
+
+test('the tool trace stays out of the chat', () => {
+  // The trace was a footnote under every answer: "2 tool calls", a call name, a
+  // count, and a JSON toggle. That is the build's business, not the diner's.
+  const app = fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8');
+  assert.match(app, /console\.debug\('\[twiggy\] tool trace'/, 'it goes to the console, where a developer looks');
+  assert.doesNotMatch(app, /traceHtml|class="tline"/, 'and nothing internal is drawn in the chat');
 });

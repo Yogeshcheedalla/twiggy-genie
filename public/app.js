@@ -1,7 +1,7 @@
 /* Twiggy Genie UI. No framework, no build step: fetch, DOM, one SSE reader. */
 
 import { renderMarkdown } from './markdown.js';
-import { cardsHtml, traceHtml } from './chat-view.js';
+import { cardsHtml } from './chat-view.js';
 import { cartNotices, placeFailureMessage, noticeText, stepQty, staleCartNotice, specialButtonState, dishActionState } from './cart-view.js';
 import { stepperNode, addNode } from './stepper.js';
 import { orderCardState } from './order-view.js';
@@ -46,10 +46,9 @@ async function api(path, options = {}) {
 function toast(message, ms = 4200) {
   const node = $('#toast');
   node.textContent = message;
-  // Clear of the composer: the chips and the input sit at the bottom of the page
-  // on a phone, and the toast used to land on top of both of them.
-  const composer = document.querySelector('.composer');
-  node.style.bottom = `${Math.round((composer?.getBoundingClientRect().height ?? 0) + 14)}px`;
+  // A line in the chat column, not a floating card. As an overlay it landed on the
+  // chips and the input on a phone, and once it moved up it landed on a dish row's
+  // rule text instead. In the column it takes its own space and covers nothing.
   node.classList.remove('hidden');
   clearTimeout(toast.t);
   toast.t = setTimeout(() => node.classList.add('hidden'), ms);
@@ -146,9 +145,9 @@ function addMessage(role, text) {
 /**
  * The turn while it is running: one quiet line, not a card the size of the answer.
  *
- * The trace used to sit in its own bubble above the reply, with a JSON block the
- * same weight as the answer itself. It is a footnote now: shown here as work in
- * progress, then folded under the answer once the reply lands.
+ * The tool trace used to sit in its own bubble above the reply, with a JSON block
+ * the same weight as the answer itself, and then as a footnote under it. It is in
+ * the console now: the chat shows the answer and the rows it came from.
  */
 function renderPending(trace) {
   let pending = $('#thread').querySelector('.assistant-pending');
@@ -160,22 +159,22 @@ function renderPending(trace) {
     $('#thread').append(pending);
   }
   const body = pending.querySelector('.pending-body');
-  body.innerHTML = `<div class="thinking">working…</div>${traceHtml(trace)}`;
+  body.innerHTML = '<div class="thinking">working…</div>';
   $('#thread').scrollTop = $('#thread').scrollHeight;
 }
 
 /**
- * The answer: the model's prose, then the rows the tools actually returned, then
- * the trace as a footnote. A restaurant list is drawn from the payload rather than
- * parsed out of the prose, so it cannot disagree with what the search found.
+ * The answer: the model's prose, then the rows the tools actually returned. A
+ * restaurant list is drawn from the payload rather than parsed out of the prose, so
+ * it cannot disagree with what the search found.
  */
 function addReply({ text, cards = null, trace = [] }) {
   const pending = $('#thread').querySelector('.assistant-pending');
   if (pending) pending.remove();
   const wrap = el('div', 'msg assistant');
   wrap.append(el('div', 'who', 'G'));
-  // The bubble, the cards and the footnote stack in one column beside the avatar;
-  // as siblings of the avatar they would have been laid out in a row.
+  // The bubble and the cards stack in one column beside the avatar; as siblings of
+  // the avatar they would have been laid out in a row.
   const say = el('div', 'say');
   const bubble = el('div', 'bubble md');
   bubble.innerHTML = renderMarkdown(text);
@@ -185,8 +184,6 @@ function addReply({ text, cards = null, trace = [] }) {
     say.insertAdjacentHTML('beforeend', cardMarkup);
     hydrateCards(say);
   }
-  const footMarkup = traceHtml(trace);
-  if (footMarkup) say.insertAdjacentHTML('beforeend', footMarkup);
   wrap.append(say);
   $('#thread').append(wrap);
   $('#thread').scrollTop = $('#thread').scrollHeight;
@@ -233,6 +230,9 @@ async function sendMessage(text) {
         renderPending(trace);
       } else if (event.type === 'final') {
         const reply = event.reply || '(no reply)';
+        // The tool trace is for whoever is reading the console, not for the person
+        // ordering: the chat shows the answer and the rows it came from.
+        if (trace.length) console.debug('[twiggy] tool trace', trace);
         addReply({ text: reply, cards: event.cards ?? null, trace });
         conversation.push({ role: 'user', text }, { role: 'assistant', text: reply });
         if (conversation.length > HISTORY_TURNS * 4) conversation = conversation.slice(-HISTORY_TURNS * 2);

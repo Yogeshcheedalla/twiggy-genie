@@ -185,21 +185,6 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 .addbtn:disabled { opacity: .4; }
 
 /* ------------------------------------------------------------- the trace -- */
-/* A footnote, not a second answer: one muted line per tool call, the payload
-   folded away behind the toggle. */
-.footnote { display: grid; gap: 2px; padding: 2px 2px 0; }
-.footnote .flabel { font-size: 11px; color: #55637a; letter-spacing: .02em; }
-.tline { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: #6d7889; }
-.tline .tick { font-size: 11px; }
-.tline .tick.ok { color: #3d8f6f; }
-.tline .tick.bad { color: #b4544f; }
-.tline .tname { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #7d8ca0; }
-.tline .tsum { color: #55637a; }
-.tline details { margin-left: auto; }
-.tline summary { cursor: pointer; color: #3f4b5c; font-size: 10.5px; list-style: none; }
-.tline summary::-webkit-details-marker { display: none; }
-.tline pre { max-height: 200px; overflow: auto; margin: 4px 0 0; font-size: 11px; color: #9fb0c4; background: #0e1319; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
-
 .composer { padding: 10px 22px 20px; border-top: 1px solid var(--line); background: rgba(10,12,16,.6); }
 .suggestions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .suggestions button {
@@ -257,10 +242,13 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
   background: #241a12; border: 1px solid #4a3520; color: #ffcf9e; font-size: 13px;
 }
 
+/* A toast is a line in the chat column, not an overlay: a floating one landed on the
+   chips and the input on a phone, and on a dish row when it moved up. In the column
+   it takes its own space, and the thread above it gives up that much while it shows. */
 .toast {
-  position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
+  flex: 0 0 auto; margin: 0 22px 8px;
   background: #241a12; border: 1px solid #4a3520; color: #ffcf9e;
-  padding: 10px 16px; border-radius: 10px; font-size: 13.5px; z-index: 20; max-width: 90vw;
+  padding: 9px 14px; border-radius: 10px; font-size: 13.5px;
 }
 
 /* --------------------------------------------------------------- mobile -- */
@@ -316,7 +304,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
   .rcard .rmeta { gap: 3px 8px; font-size: 12px; }
   .dcard { padding: 7px 10px; }
   .dtags { padding-left: 17px; }
-  .tline { font-size: 11px; }
+  .toast { margin: 0 12px 6px; }
 
   .composer { position: static; flex: 0 0 auto; padding: 8px 12px 12px; background: var(--ink); border-top: 1px solid var(--line); }
   .suggestions { overflow-x: auto; flex-wrap: nowrap; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }

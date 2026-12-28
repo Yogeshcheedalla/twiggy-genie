@@ -1,5 +1,4 @@
-/* The chat's structured pieces: a row per restaurant, a row per dish, and a quiet
- * footnote for the tool trace.
+/* The chat's structured pieces: a row per restaurant and a row per dish.
  *
  * The answer used to be one bubble of the model's prose, so a list of restaurants
  * arrived as whatever the model felt like writing: a pipe table, a run of names
@@ -97,87 +96,4 @@ export function cardsHtml(cards) {
   if (cards.kind === 'restaurants') return restaurantCards(cards.rows);
   if (cards.kind === 'dishes') return dishCards(cards);
   return '';
-}
-
-/* --------------------------------------------------------------- the trace -- */
-
-/**
- * One tool call, as a footnote.
- *
- * The trace is worth keeping - it is the proof that the answer came from a tool -
- * but it was a card the same size as the reply, competing with it. It is now one
- * quiet line, with the payload behind a toggle for anyone who wants it.
- */
-function summary(event) {
-  const result = event?.result ?? {};
-  const ok = result.ok !== false;
-  switch (event?.name) {
-    case 'search_restaurants': {
-      if (!ok) return 'refused';
-      const n = Number(result.count ?? result.restaurants?.length ?? 0);
-      return `${n} place${n === 1 ? '' : 's'}`;
-    }
-    case 'get_menu': {
-      if (!ok) return 'refused';
-      const n = Number(result.dishes?.length ?? 0);
-      return `${n} dish${n === 1 ? '' : 'es'}`;
-    }
-    case 'add_to_cart': return ok ? 'added' : 'refused';
-    case 'update_qty': return ok ? 'quantity set' : 'refused';
-    case 'clear_cart': return ok ? 'cart cleared' : 'refused';
-    case 'view_cart': return ok ? `${result.items?.length ?? 0} in cart` : 'refused';
-    case 'preview_order': return ok ? `${rupees(result.totals?.total ?? 0)} all in` : 'refused';
-    case 'place_order': return ok ? `placed ${result.order?.code ?? ''}`.trim() : 'refused';
-    case 'cancel_order': return ok ? 'cancelled' : 'refused';
-    case 'track_order': return ok ? String(result.order?.status ?? 'tracked') : 'refused';
-    default: return event?.type === 'tool_call' ? 'called' : ok ? 'ok' : 'refused';
-  }
-}
-
-export function traceLine(event) {
-  const result = event?.type === 'tool_result' ? event.result : null;
-  const ok = result ? result.ok !== false : true;
-  const payload = JSON.stringify(result ?? event?.args ?? {}, null, 2);
-  return `<div class="tline"><span class="tick ${ok ? 'ok' : 'bad'}">${ok ? '✓' : '×'}</span>`
-    + `<span class="tname">${escapeHtml(event?.name ?? 'tool')}</span>`
-    + `<span class="tsum">${escapeHtml(summary(event))}</span>`
-    + `<details class="tjson"><summary>json</summary><pre>${escapeHtml(payload.slice(0, 4000))}</pre></details></div>`;
-}
-
-/**
- * One line per call.
- *
- * The stream carries a tool_call and then a tool_result for each call, and both
- * were drawn: one search read as "2 tool calls", the first line built from the
- * call's own arguments and so saying "0 places" about a search that returned ten.
- * A call is its result. A call still waiting for one keeps its line, because that
- * is where a turn stopped.
- */
-export function traceLines(events = []) {
-  const list = (events ?? []).filter((event) => event?.name);
-  const lines = [];
-  const waiting = new Map();
-  for (const event of list) {
-    if (event.type === 'tool_result') {
-      const at = waiting.get(event.name);
-      if (at !== undefined) {
-        lines[at] = event;
-        waiting.delete(event.name);
-      } else {
-        lines.push(event);
-      }
-    } else {
-      waiting.set(event.name, lines.length);
-      lines.push(event);
-    }
-  }
-  return lines;
-}
-
-/** The whole trace for one turn, folded into a footnote under the answer. */
-export function traceHtml(events = []) {
-  const list = traceLines(events);
-  if (!list.length) return '';
-  const label = `${list.length} tool call${list.length === 1 ? '' : 's'}`;
-  return `<div class="footnote"><span class="flabel">${label}</span>${list.map(traceLine).join('')}</div>`;
 }

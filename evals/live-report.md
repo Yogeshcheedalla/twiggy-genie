@@ -1,9 +1,9 @@
 # Live run, intent by intent
 
-1/1 passed. Providers: gemini 1.
+1/1 passed. Providers: stub 1.
 
 | Intent | Provider | Latency | Tool calls | Result |
 | --- | --- | --- | --- | --- |
-| #38 chinese food, I am allergic to soy | gemini | 3684ms | 1 | pass |
+| #24 chinese food, I am allergic to soy | stub | 38748ms | 7 | pass |
 
 Run against https://twiggy-genie-lilac-kappa.vercel.app.

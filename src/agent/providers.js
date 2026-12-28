@@ -39,7 +39,53 @@ export function providerChain() {
   const ordered = requested !== 'stub' && KEY_VARS[requested]
     ? [requested, ...PROVIDER_ORDER.filter((p) => p !== requested)]
     : [...PROVIDER_ORDER];
-  return ordered.filter((p) => KEY_VARS[p] && process.env[KEY_VARS[p]]);
+  const withKeys = ordered.filter((p) => KEY_VARS[p] && process.env[KEY_VARS[p]]);
+  const ready = withKeys.filter((p) => !coolingDown(p));
+  // Never an empty chain. If every provider is cooling down, hand them all back:
+  // skipping a refusing provider must not send the turn to the stub any sooner.
+  return ready.length ? ready : withKeys;
+}
+
+/* ------------------------------------------- a provider that said "no" -- */
+
+/**
+ * A provider that has just told us we are out of quota will keep saying it for a
+ * while, and every turn that tries it anyway pays for the attempt. On 28 December
+ * one intent spent 38 seconds and fell to the stub planner after burning a refused
+ * provider first.
+ *
+ * This is the safe half of that fix. It cannot make a turn reach the stub sooner -
+ * a chain that would be empty is handed back whole - and it cannot change an answer,
+ * because a provider that is answering is never skipped.
+ */
+export const QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
+const coolingUntil = new Map();
+
+export function quotaFailure(error) {
+  const status = Number(error?.status);
+  if (status === 429) return true;
+  return /\b429\b|quota|rate.?limit|too many requests/i.test(String(error?.message ?? ''));
+}
+
+/** Remember that a provider refused on quota, so the next turns skip it. */
+export function noteProviderFailure(provider, error) {
+  if (!provider || !quotaFailure(error)) return false;
+  coolingUntil.set(provider, Date.now() + QUOTA_COOLDOWN_MS);
+  return true;
+}
+
+export function coolingDown(provider, nowMs = Date.now()) {
+  const until = coolingUntil.get(provider);
+  if (!until) return false;
+  if (until <= nowMs) {
+    coolingUntil.delete(provider);
+    return false;
+  }
+  return true;
+}
+
+export function resetQuotaCooldowns() {
+  coolingUntil.clear();
 }
 
 /**

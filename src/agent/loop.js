@@ -4,7 +4,7 @@
  * One entry point, two brains: the stub planner (no key needed) and a real model
  * with tool calling. Both drive the same toolset, so guardrails behave identically.
  */
-import { providerChain, modelFor, callModel, estimateCost } from './providers.js';
+import { providerChain, modelFor, callModel, estimateCost, noteProviderFailure } from './providers.js';
 import { findRestaurantByName } from '../services/catalog.js';
 import { createToolset, TOOL_SPECS } from './tools.js';
 import { runStub } from './stub.js';
@@ -179,6 +179,9 @@ export async function runAgent({ userId, profile, text, history = [], emit = () 
     } catch (err) {
       const reason = String(err?.message ?? err).slice(0, 300);
       attempts.push({ provider, model: modelFor(provider), reason });
+      // A provider that refused on quota will refuse the next few turns too: skip it
+      // for a few minutes rather than paying for the attempt every time.
+      noteProviderFailure(provider, err);
       // A turn that already changed the cart must not be re-run on another model:
       // the second attempt would add the same dish again. Answer from what the
       // tools returned and say what happened.

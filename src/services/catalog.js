@@ -128,6 +128,57 @@ export async function searchRestaurants(options = {}) {
   const term = cuisine || searchText;
   if (!restaurants.length) {
     const applied = { city: cityName, cuisine, text: searchText, max_price, min_price, min_rating, max_eta_minutes, diet, exclude_allergens };
+    // A dish named in the request is neither a cuisine nor a restaurant name.
+    // "order peanut chikki" matched no listing, so the app said nothing matched and
+    // never mentioned the peanut allergy that blocks that very dish. Look the name
+    // up in the dishes and carry the guardrail verdict with it.
+    if (searchText) {
+      const dishWhere = [`LOWER(d.name) LIKE ?`];
+      const dishArgs = [`%${String(searchText).toLowerCase()}%`];
+      if (cityName) { dishWhere.push('LOWER(r.city) = ?'); dishArgs.push(cityName.toLowerCase()); }
+      const { rows: namedRows } = await query(
+        `SELECT d.*, r.name AS restaurant_name, r.city AS restaurant_city, r.cuisine AS restaurant_cuisine
+           FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
+          WHERE ${dishWhere.join(' AND ')}
+          ORDER BY d.rating DESC LIMIT 8`,
+        dishArgs,
+      );
+      if (namedRows.length) {
+        const verdictProfile = {
+          ...profile,
+          diet: diet ?? profile.diet,
+          allergens: canonicalAllergens([...(exclude_allergens ?? []), ...(profile.allergens ?? [])]),
+        };
+        const matches = namedRows.map((row) => {
+          const dish = rowToDish(row);
+          const violations = checkDish(dish, verdictProfile);
+          return {
+            dish_id: dish.id,
+            name: dish.name,
+            restaurant: row.restaurant_name,
+            restaurant_id: dish.restaurant_id,
+            city: row.restaurant_city,
+            cuisine: row.restaurant_cuisine,
+            price: dish.price,
+            veg_type: dish.veg_type,
+            allergens: dish.allergens ?? [],
+            blocked: violations.length > 0,
+            blocked_reasons: violations.map((v) => ({ rule: v.rule, message: v.message })),
+          };
+        });
+        const orderable = matches.filter((m) => !m.blocked);
+        const blocked = matches.filter((m) => m.blocked);
+        return {
+          restaurants: [],
+          count: 0,
+          dish_matches: matches,
+          applied_filters: applied,
+          note: blocked.length && !orderable.length
+            ? `"${searchText}" is a dish, not a cuisine or a restaurant. ${matches.length} dish(es) match and none of them can be ordered for this profile: ${blocked[0].blocked_reasons?.[0]?.message ?? 'blocked by a rule'}.`
+            : `"${searchText}" is a dish, not a cuisine or a restaurant. ${matches.length} dish(es) match; ${orderable.length} of them can be ordered for this profile.`,
+        };
+      }
+    }
     // A word the catalogue does not use ("breakfast" is a meal, not a cuisine)
     // must not turn into "nothing matched" while places that fit the rest of the
     // request exist. Ask again without the word and report both facts.

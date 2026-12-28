@@ -31,6 +31,9 @@ export function buildFacts(calls = []) {
   // A search that found places, none of them inside the stated budget. The budget is
   // the reason, and it belongs in the reply rather than at the checkout.
   const overBudget = [];
+  // The user named a dish rather than a cuisine. Its guardrail verdict is the fact
+  // that answers them, and it used to be dropped on the floor.
+  const dishMatches = [];
   // A city the catalogue does not cover. Recorded separately from an empty
   // search, because the answer to the user is different in kind.
   const unserved = [];
@@ -83,6 +86,19 @@ export function buildFacts(calls = []) {
             opens_at: result.opens_at ?? null,
             when_open: whenOpen,
           });
+        }
+        if (result.dish_matches?.length) {
+          for (const m of result.dish_matches.slice(0, 8)) {
+            dishMatches.push({
+              name: m.name,
+              restaurant: m.restaurant ?? null,
+              price: m.price ?? null,
+              veg_type: m.veg_type ?? null,
+              allergens: m.allergens ?? [],
+              blocked: Boolean(m.blocked),
+              reason: m.blocked_reasons?.[0]?.message ?? null,
+            });
+          }
         }
         if (result.over_budget) {
           for (const row of result.over_budget_options ?? []) rememberRestaurant(row);
@@ -149,6 +165,7 @@ export function buildFacts(calls = []) {
     unserved,
     closedNow,
     overBudget,
+    dishMatches,
     restaurants: [...restaurants.values()],
     dishes: [...dishes.values()],
     cartLines,
@@ -174,6 +191,14 @@ export function factSheet(facts) {
   if (facts.unserved?.length) {
     const { city, served } = facts.unserved.at(-1);
     return `TOOL RESULT THIS TURN: Twiggy does not deliver in ${city ?? 'that city'} yet. The catalogue covers ${served.join(', ')}. There are no restaurants to offer in ${city ?? 'that city'}; say so plainly and name the cities Twiggy does serve. Do not offer a restaurant anywhere else as if it were nearby.`;
+  }
+  if (facts.dishMatches?.length) {
+    const orderable = facts.dishMatches.filter((m) => !m.blocked);
+    const blocked = facts.dishMatches.filter((m) => m.blocked);
+    const list = facts.dishMatches.slice(0, 3)
+      .map((m) => `${m.name} at ${m.restaurant}${m.price != null ? ` (Rs ${m.price})` : ''}${m.blocked ? ` - BLOCKED: ${m.reason}` : ''}`)
+      .join('; ');
+    return `TOOL RESULT THIS TURN: the user named a dish, not a cuisine. ${list}. ${blocked.length && !orderable.length ? 'None of these can be ordered for this profile, and the reason above is the reason: say which rule blocked it (the allergen or the diet), by name, and offer something else. Never say the catalogue does not have the dish.' : `${orderable.length} can be ordered.`}`;
   }
   if (facts.overBudget?.length) {
     const { city, budget, cheapest, options } = facts.overBudget.at(-1);
@@ -321,6 +346,17 @@ export function answerFromFacts(facts, { city } = {}) {
   if (facts.orders.length) {
     const order = facts.orders.at(-1);
     return `Ordered. ${order.code}${order.restaurant ? ` from ${order.restaurant}` : ''}${order.total ? `, ${rupee(order.total)}` : ''}.`;
+  }
+  if (facts.dishMatches?.length) {
+    const blocked = facts.dishMatches.filter((m) => m.blocked);
+    const orderable = facts.dishMatches.filter((m) => !m.blocked);
+    if (blocked.length && !orderable.length) {
+      const first = blocked[0];
+      const why = first.reason ? first.reason.replace(new RegExp(`^${first.name}\\s*`), '') : 'a rule I have to keep';
+      return `${first.name} at ${first.restaurant} is ${why}. I can't order it for you - want something else from their menu?`;
+    }
+    const first = orderable[0] ?? facts.dishMatches[0];
+    return `${first.name} is on the menu at ${first.restaurant}${first.price != null ? `, Rs ${first.price}` : ''}. Want it?`;
   }
   if (facts.overBudget?.length) {
     const { city: where, budget, cheapest } = facts.overBudget.at(-1);

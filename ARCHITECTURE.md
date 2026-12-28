@@ -119,7 +119,7 @@ src/services/catalog.js  search_restaurants and get_menu, filtered by diet and a
 src/services/cart.js     add, update, remove, and the cart view with per-line verdicts
 src/services/orders.js   preview_order, place_order, the state machine, cancel
 src/services/accounts.js Signup, login, profiles, MCP tokens (sha256 at rest)
-src/services/audit.js    Append-only event log behind the UI trace and the eval
+src/services/audit.js    Append-only event log behind the console trace and the eval
 ```
 
 ### Domain layer, pure functions, no IO
@@ -179,13 +179,24 @@ evals/surface.js             The eight MCP tools and the HTTP edges, as a caller
 evals/surface-report.md      Its results
 evals/guardrails.test.js     11 invariants: injection, allergens, budget, ack, replay
 evals/conversation.test.js   5 tests: history, one question, diet stored, order placed
-evals/grounding.test.js      14 tests: the payload, the contradiction checks, the answer built from it
+evals/grounding.test.js      16 tests: the payload, the contradiction checks, the answer built from it
 evals/demo-reset.test.js      2 tests: the demo reset is scoped to the demo accounts and nothing else
 evals/model-path.test.js     10 tests: tool calls, a lying model, quota fallback
 evals/gemini.test.js         5 tests: the Gemini request shape, without the real API
-evals/empty-search.test.js   4 tests: "no results" when rows existed, invented names
-evals/phrasing.test.js       14 tests: occasion, meal word, price floor, unknown name
+evals/empty-search.test.js   5 tests: "no results" when rows existed, invented names
+evals/phrasing.test.js       16 tests: occasion, meal word, price floor, unknown name
 evals/markdown.test.js       6 tests: the reply renderer, including table to rows
+evals/raw-payload.test.js   11 tests: the payload never reaches the user, and what replaces it
+evals/prompt.test.js         4 tests: the rules the model is given
+evals/bare-menu.test.js      4 tests: the turns answered without the model - a bare menu, a name
+evals/rule-ids.test.js       3 tests: rule ids stay in the ledger, out of the sentence
+evals/dish-name.test.js      3 tests: the dish the user named, and the rule that blocks it
+evals/daily-special.test.js  5 tests: one dish a day, derived from the date
+evals/cart-controls.test.js  5 tests: minus, plus, remove, through the server
+evals/budget-search.test.js  3 tests: the budget answered up front
+evals/chat-view.test.js      8 tests: the reply's rows as HTML, and the trace kept out of the chat
+evals/cart-view.test.js     11 tests: the panel's own words, the stepper, the stale cart
+evals/order-view.test.js     6 tests: what the live-order card says
 ```
 
 ### Scripts and configuration

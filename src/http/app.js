@@ -242,7 +242,8 @@ export function createApp() {
 
   /**
    * Streaming chat. Server-sent events, one JSON object per line, so the browser
-   * can render the tool trace as it happens rather than after the fact.
+   * hears about a tool call as it happens - it logs the trace to the console and
+   * draws the answer from the events it has.
    */
   app.post('/api/chat', requireUser, async (req, res) => {
     const text = String(req.body?.text ?? '').slice(0, 800);

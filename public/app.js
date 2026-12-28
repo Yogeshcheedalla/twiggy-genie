@@ -66,6 +66,7 @@ async function showApp() {
   await refreshProfile();
   await refreshCart();
   await refreshOrder();
+  await refreshSpecial();
   if (!$('#thread').children.length) {
     greet();
   }
@@ -317,6 +318,40 @@ function showNotice(cartLines = []) {
 async function refreshCart() {
   const data = await api('/api/cart');
   renderCart(data);
+}
+
+/** Today's special: one dish, picked by the server from the date, filtered by the profile. */
+async function refreshSpecial() {
+  const card = $('#special-card');
+  const body = $('#special-body');
+  const button = $('#btn-special');
+  const data = await api('/api/special').catch(() => null);
+  if (!data?.ok || !data.special) {
+    card.classList.add('hidden');
+    return;
+  }
+  card.classList.remove('hidden');
+  $('#special-day').textContent = data.day;
+  body.className = '';
+  body.innerHTML = '';
+  body.append(el('div', 'special-name', data.special.name));
+  body.append(el('div', 'special-meta', `${data.special.restaurant.name} - ${data.special.restaurant.cuisine} - Rs ${data.special.price}`));
+  button.disabled = false;
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      const cart = await api('/api/cart/items', { method: 'POST', body: { dish_id: data.special.dish_id, qty: 1 } });
+      placeFailure = '';
+      renderCart(cart);
+      toast(`Added ${data.special.name}.`);
+    } catch (err) {
+      placeFailure = placeFailureMessage(err);
+      toast(err.message);
+      await refreshCart().catch(() => {});
+    } finally {
+      button.disabled = false;
+    }
+  };
 }
 
 /** Change one line's quantity on the server, then draw whatever the server says. */

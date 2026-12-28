@@ -9,6 +9,7 @@ import { DIETS } from '../domain/policy.js';
 import { normaliseCity } from '../domain/geo.js';
 import { createUser, findUserByEmail, verifyPassword, getProfile, updateProfile, issueToken, resolveToken, bearerFrom, revokeToken } from '../services/accounts.js';
 import { searchRestaurants, getMenu } from '../services/catalog.js';
+import { getDailySpecial } from '../services/daily.js';
 import { addToCart, getCartView, updateLine, removeLine, clearCart, CartError } from '../services/cart.js';
 import { previewOrder, placeOrder, trackOrder, cancelOrder, listOrders, getPreferences } from '../services/orders.js';
 import { countViolations } from '../services/audit.js';
@@ -169,6 +170,14 @@ export function createApp() {
   });
 
   /* ------------------------------------------------------------------ cart -- */
+
+  app.get('/api/special', requireUser, async (req, res) => {
+    try {
+      res.json({ ok: true, ...(await getDailySpecial(req.profile)) });
+    } catch (err) {
+      res.json({ ok: false, special: null, error: { message: err.message } });
+    }
+  });
 
   app.get('/api/cart', requireUser, async (req, res) => res.json({ ok: true, ...(await getCartView(req.user.user_id, req.profile)) }));
 

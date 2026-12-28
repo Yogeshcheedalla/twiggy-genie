@@ -171,6 +171,12 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 .rest b { font-weight: 600; }
 .rest .meta { color: var(--muted); font-size: 12px; display: flex; gap: 10px; margin-top: 2px; }
 
+.special-card { border-color: #4a3520; background: linear-gradient(180deg, #1b1410, #12100e); }
+.special-card h2 { color: #ffcf9e; }
+.special-card .pill { background: #2b1f14; border-color: #4a3520; color: #ffcf9e; }
+.special-name { font-size: 14.5px; font-weight: 600; }
+.special-meta { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+
 .stepper { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; }
 .step { width: 20px; height: 20px; border-radius: 6px; border: 1px solid var(--line); background: #12181f; color: #dfe6ee; font-size: 13px; line-height: 1; padding: 0; }
 .step:disabled { opacity: .35; }

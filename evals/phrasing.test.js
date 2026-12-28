@@ -185,3 +185,20 @@ test('genuinely unparseable input asks one useful question', async () => {
   // Either real places with prices, or the choices the app can act on - never a shrug.
   assert.match(reply, /Rs \d+|cuisine|dish|budget/i, `the question should be answerable: ${reply}`);
 });
+
+test('an ETA that cannot be met is answered, not quietly dropped', async () => {
+  // "something that arrives in 2 minutes" fell to the stub, which read the 2 as no
+  // constraint at all (the parser wanted two digits) and asked what he was in the
+  // mood for. The constraint has to be answered with a number.
+  const { token } = await signUp({ city: 'Bengaluru' });
+  const { reply } = await say(token, 'something that arrives in 2 minutes');
+  assert.match(reply, /2 minutes/i, `the reply should name the ETA asked for, got: ${reply}`);
+  assert.match(reply, /fastest is \d+ minutes/i, `and the fastest that exists, got: ${reply}`);
+  assert.match(reply, /Rs \d+/, 'with real places behind it');
+});
+
+test('a one-digit ETA is read as a constraint at all', async () => {
+  const { parseIntent } = await import('../src/agent/stub.js');
+  assert.equal(parseIntent('something that arrives in 2 minutes', { diet: 'veg', city: 'Bengaluru' }).maxEta, 2);
+  assert.equal(parseIntent('a dosa in 5 minutes', { diet: 'veg', city: 'Bengaluru' }).maxEta, 5);
+});

@@ -123,7 +123,10 @@ export function parseIntent(text) {
   // A price floor. The parser only ever read ceilings, so "breakfast above 100"
   // lost the 100 and "above" became part of a restaurant name.
   const minMatch = t.match(/(?:above|over|more than|at least|min(?:imum)?(?: of)?|greater than|starting (?:at|from))\s*(?:rs\.?|₹|inr)?\s*(\d{2,5})/i);
-  const etaMatch = t.match(/(?:arrives?|delivered|delivery)?\s*(?:in|within)\s*(\d{2,3})\s*(?:min|minutes)/i);
+  // One digit counts: "in 2 minutes" is a constraint, and requiring two digits read
+  // it as no constraint at all, which is how an impossible ETA became a friendly
+  // question about what you are in the mood for.
+  const etaMatch = t.match(/(?:arrives?|delivered|delivery)?\s*(?:in|within)\s*(\d{1,3})\s*(?:min|minutes)/i);
   const UNIT = /^(min|mins|minute|minutes|rs|rupee|rupees|inr|km|kmph|hour|hours|pm|am)$/i;
   // A quantity is a small count. The number in "Sweet Corner 85" is part of the
   // name, and reading it as a quantity is what made the cart refuse with
@@ -453,9 +456,14 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
       browse = await run('search_restaurants', { max_eta_minutes: plan.maxEta ?? undefined, diet, exclude_allergens: allergens, limit: 6 });
     }
     // A tight ETA can empty the list at breakfast time, when few kitchens are open.
-    // Drop the ETA before dropping back to a question.
+    // Drop the ETA before dropping back to a question - but remember that the ETA is
+    // what emptied it, so the reply can answer the constraint instead of ignoring it.
+    let etaMissed = null;
     if (!(browse.restaurants ?? []).length && plan.maxEta) {
-      browse = await run('search_restaurants', { diet, exclude_allergens: allergens, limit: 6 });
+      const faster = await run('search_restaurants', { diet, exclude_allergens: allergens, limit: 6 });
+      const times = (faster.restaurants ?? []).map((r) => Number(r.eta_minutes)).filter((n) => Number.isFinite(n));
+      etaMissed = { asked: plan.maxEta, fastest: times.length ? Math.min(...times) : null };
+      browse = faster;
     }
     let all = browse.restaurants ?? [];
     if (!all.length) {
@@ -476,6 +484,17 @@ export async function runStub({ text, history = [], toolset, profile, emit = () 
     const inBudget = all.filter((r) => fitsBudget(r.cheapest_matching_dish, ctx.qty));
     const options = inBudget.length ? inBudget : all.slice(0, 3);
     if (!options.length) return null;
+    if (etaMissed) {
+      // Say the constraint cannot be met, with the number that proves it, and leave
+      // the choice to the user instead of quietly dropping what they asked for.
+      const fastest = etaMissed.fastest;
+      const list = options.slice(0, 3).map((r) => `${r.name} (${r.cuisine}, ${r.eta_minutes} min, from ${rupees(r.cheapest_matching_dish)})`).join('; ');
+      return {
+        reply: `Nothing arrives in ${etaMissed.asked} minutes${fastest != null ? ` - the fastest is ${fastest} minutes` : ''}. These are the quickest that fit the rest of your request: ${list}. Want one of those, or a later delivery?`,
+        calls,
+        asked: true,
+      };
+    }
     const list = options.slice(0, 3).map((r) => `${r.name} (${r.cuisine}, from ${rupees(r.cheapest_matching_dish)}, ${r.eta_minutes} min)`).join('; ');
     // Phrasing that survives both shapes: with a lead like "Some dinner ideas" the
     // qualifiers have to read as one sentence, and with no lead they carry the

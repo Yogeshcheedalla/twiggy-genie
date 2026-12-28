@@ -2,6 +2,7 @@
 
 import { renderMarkdown } from './markdown.js';
 import { cartNotices, placeFailureMessage } from './cart-view.js';
+import { orderCardState } from './order-view.js';
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, cls, text) => {
@@ -211,6 +212,9 @@ async function sendMessage(text) {
         addMessage('assistant', reply);
         conversation.push({ role: 'user', text }, { role: 'assistant', text: reply });
         if (conversation.length > HISTORY_TURNS * 4) conversation = conversation.slice(-HISTORY_TURNS * 2);
+        // An order can be placed inside the chat turn, and the stream carries no
+        // order event: ask for the order as soon as the turn ends.
+        refreshOrder().catch(() => {});
       } else if (event.type === 'error') {
         finishPending();
         addMessage('assistant', `Something broke: ${event.message}`);
@@ -340,38 +344,36 @@ async function placeOrder() {
 async function refreshOrder() {
   const data = await api('/api/orders');
   const order = data.orders?.[0];
+  const state = orderCardState(order);
   const card = $('#order-card');
-  if (!order) {
+  if (!state.visible) {
     card.classList.add('hidden');
     return;
   }
   card.classList.remove('hidden');
-  $('#order-code').textContent = order.code;
+  $('#order-code').textContent = state.code;
   const list = $('#order-timeline');
   list.innerHTML = '';
-  const stages = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
-  const current = order.status === 'CANCELLED' ? 'CANCELLED' : order.status;
-  for (const stage of stages) {
+  for (const stage of state.stages) {
     const li = el('li');
-    const done = stages.indexOf(stage) <= stages.indexOf(current);
-    if (done) li.classList.add('done');
-    if (stage === current) li.classList.add('now');
+    if (stage.done) li.classList.add('done');
+    if (stage.now) li.classList.add('now');
     li.append(el('span', 'bead'));
-    li.append(el('span', null, stage.replaceAll('_', ' ').toLowerCase()));
+    li.append(el('span', null, stage.label));
     list.append(li);
   }
-  $('#order-eta').textContent = current === 'CANCELLED'
-    ? 'Cancelled'
-    : current === 'DELIVERED'
-      ? 'Delivered'
-      : `about ${order.minutes_to_delivery} min away`;
-  $('#btn-cancel').classList.toggle('hidden', ['OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'].includes(current));
+  $('#order-eta').textContent = state.etaLabel;
+  $('#btn-cancel').classList.toggle('hidden', !state.canCancel);
 }
 
 function startPolling() {
   if (polling) clearInterval(polling);
+  // Poll whether or not the card is on screen yet. It used to skip while the card
+  // was hidden, and an order placed through the chat - the main way people order -
+  // left the card hidden, so nothing ever fetched it and the page only showed the
+  // order after a reload. A failed refresh is surfaced instead of swallowed.
   polling = setInterval(() => {
-    if (!$('#order-card').classList.contains('hidden')) refreshOrder().catch(() => {});
+    refreshOrder().catch(() => showNotice('Could not refresh the order just now. It is still running.'));
   }, 15000);
 }
 

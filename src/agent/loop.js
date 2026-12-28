@@ -5,6 +5,7 @@
  * with tool calling. Both drive the same toolset, so guardrails behave identically.
  */
 import { providerChain, modelFor, callModel, estimateCost } from './providers.js';
+import { findRestaurantByName } from '../services/catalog.js';
 import { createToolset, TOOL_SPECS } from './tools.js';
 import { runStub } from './stub.js';
 import {
@@ -102,6 +103,37 @@ export async function runAgent({ userId, profile, text, history = [], emit = () 
   const toolset = createToolset(userId, profile);
   const started = Date.now();
   const chain = providerChain();
+
+  // A message that is only a restaurant's name opens that restaurant's menu. The
+  // live app answered "Chaat Hub 1" with "Chaat Hub 1 is available. Would you like
+  // to see their menu?" - a question the user had already answered by naming the
+  // place. Only an exact name counts: "biryani" is a dish to search for.
+  const asked = String(text ?? '').trim();
+  if (asked && asked.split(/\s+/).length <= 6) {
+    const matches = await findRestaurantByName(asked, profile?.city).catch(() => []);
+    const exact = matches.filter((row) => String(row.name).toLowerCase() === asked.toLowerCase());
+    if (exact.length === 1) {
+      const args = { restaurant_id: exact[0].id };
+      emit({ type: 'tool_call', name: 'get_menu', args });
+      const result = await toolset.call('get_menu', args);
+      const calls = [{ name: 'get_menu', args, result }];
+      emit({ type: 'tool_result', name: 'get_menu', result });
+      const facts = buildFacts(calls);
+      const cards = cardsFromFacts(facts);
+      return {
+        reply: cardsLeadIn(cards) || answerFromFacts(facts, { city: profile?.city }),
+        cards,
+        calls,
+        provider: 'catalogue',
+        model: 'menu',
+        requested_provider: chain[0] ?? 'stub',
+        attempts: [],
+        usage: { input: 0, output: 0 },
+        cost_usd: 0,
+        latency_ms: Date.now() - started,
+      };
+    }
+  }
 
   // A bare "menu" asks for the catalogue. It named no restaurant, so there is
   // nothing to clarify and nothing for the model to decide: the search is the

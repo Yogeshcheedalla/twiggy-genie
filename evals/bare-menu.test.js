@@ -82,3 +82,34 @@ test('"menu" alone lists the catalogue instead of asking which restaurant', asyn
   assert.ok(result.reply.includes(result.cards.rows[0].name), `the reply names a kitchen: ${result.reply}`);
   assert.match(result.reply, /what Twiggy has/i, `and says it is the catalogue: ${result.reply}`);
 });
+
+test('a message that is only a restaurant name opens that menu', async () => {
+  // The live app answered "Chaat Hub 1" with "Chaat Hub 1 is available. Would you
+  // like to see their menu?" - a question the user had already answered by naming
+  // the place. A row in the search result now taps into the same turn.
+  const u = await createUser({
+    email: `byname-${Date.now()}@twiggy.test`,
+    diet: 'veg',
+    allergens: [],
+    city: 'Bengaluru',
+    address_line: '7 Test Lane, Bengaluru',
+  });
+  const result = await runAgent({ userId: u.id, profile: await getProfile(u.id), text: 'Chaat Hub 1' });
+  assert.equal(result.provider, 'catalogue', 'no model round trip is needed to open a menu');
+  assert.equal(result.cards?.kind, 'dishes', 'the menu is what was asked for');
+  assert.ok((result.cards?.rows?.length ?? 0) > 0, 'with its dishes');
+  assert.ok(result.cards.rows.every((row) => row.id), 'and every row can be added from the chat');
+  assert.match(result.reply, /menu at Chaat Hub 1/i, `the reply names the menu: ${result.reply}`);
+});
+
+test('a word that is not a restaurant name is left to the model', async () => {
+  const u = await createUser({
+    email: `byname2-${Date.now()}@twiggy.test`,
+    diet: 'veg',
+    allergens: [],
+    city: 'Bengaluru',
+    address_line: '8 Test Lane, Bengaluru',
+  });
+  const result = await runAgent({ userId: u.id, profile: await getProfile(u.id), text: 'biryani' });
+  assert.notEqual(result.provider, 'catalogue', 'a dish is a search, not a menu');
+});

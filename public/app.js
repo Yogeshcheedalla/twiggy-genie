@@ -1,6 +1,7 @@
 /* Twiggy Genie UI. No framework, no build step: fetch, DOM, one SSE reader. */
 
 import { renderMarkdown } from './markdown.js';
+import { cardsHtml, traceHtml } from './chat-view.js';
 import { cartNotices, placeFailureMessage, noticeText, stepQty, canStep, staleCartNotice } from './cart-view.js';
 import { orderCardState } from './order-view.js';
 
@@ -137,39 +138,51 @@ function addMessage(role, text) {
   return bubble;
 }
 
-function addToolCard(event) {
-  const card = el('div', 'tool');
-  const result = event.type === 'tool_result' ? event.result : null;
-  const ok = result ? result.ok !== false : true;
-  card.append(el('span', ok ? 'ok' : 'bad', ok ? '✓' : '×'));
-  card.append(el('span', 'name', event.name));
-  const detail = el('span', null, event.type === 'tool_call' ? 'called' : ok ? 'ok' : (result?.error?.code ?? 'refused'));
-  card.append(detail);
-  const details = el('details');
-  details.append(el('summary', null, 'json'));
-  details.append(el('pre', null, JSON.stringify(event.type === 'tool_call' ? event.args : result, null, 2).slice(0, 4000)));
-  card.append(details);
-  let trace = $('#thread').querySelector('.trace:last-child');
-  const lastMsg = $('#thread').lastElementChild;
-  if (!lastMsg || !lastMsg.classList.contains('assistant-pending')) {
-    const holder = el('div', 'msg assistant');
-    holder.classList.add('assistant-pending');
-    holder.append(el('div', 'who', 'G'));
-    const inner = el('div');
-    inner.append(el('div', 'trace'));
-    holder.append(inner);
-    $('#thread').append(holder);
-    trace = inner.querySelector('.trace');
-  } else {
-    trace = lastMsg.querySelector('.trace');
+/**
+ * The turn while it is running: one quiet line, not a card the size of the answer.
+ *
+ * The trace used to sit in its own bubble above the reply, with a JSON block the
+ * same weight as the answer itself. It is a footnote now: shown here as work in
+ * progress, then folded under the answer once the reply lands.
+ */
+function renderPending(trace) {
+  let pending = $('#thread').querySelector('.assistant-pending');
+  if (!pending) {
+    pending = el('div', 'msg assistant assistant-pending');
+    pending.append(el('div', 'who', 'G'));
+    const say = el('div', 'say pending-body');
+    pending.append(say);
+    $('#thread').append(pending);
   }
-  trace.append(card);
+  const body = pending.querySelector('.pending-body');
+  body.innerHTML = `<div class="thinking">working…</div>${traceHtml(trace)}`;
   $('#thread').scrollTop = $('#thread').scrollHeight;
 }
 
-function finishPending() {
+/**
+ * The answer: the model's prose, then the rows the tools actually returned, then
+ * the trace as a footnote. A restaurant list is drawn from the payload rather than
+ * parsed out of the prose, so it cannot disagree with what the search found.
+ */
+function addReply({ text, cards = null, trace = [] }) {
   const pending = $('#thread').querySelector('.assistant-pending');
-  if (pending) pending.classList.remove('assistant-pending');
+  if (pending) pending.remove();
+  const wrap = el('div', 'msg assistant');
+  wrap.append(el('div', 'who', 'G'));
+  // The bubble, the cards and the footnote stack in one column beside the avatar;
+  // as siblings of the avatar they would have been laid out in a row.
+  const say = el('div', 'say');
+  const bubble = el('div', 'bubble md');
+  bubble.innerHTML = renderMarkdown(text);
+  say.append(bubble);
+  const cardMarkup = cardsHtml(cards);
+  if (cardMarkup) say.insertAdjacentHTML('beforeend', cardMarkup);
+  const footMarkup = traceHtml(trace);
+  if (footMarkup) say.insertAdjacentHTML('beforeend', footMarkup);
+  wrap.append(say);
+  $('#thread').append(wrap);
+  $('#thread').scrollTop = $('#thread').scrollHeight;
+  return bubble;
 }
 
 /** Read the SSE body of POST /api/chat and render as it arrives. */
@@ -194,6 +207,7 @@ async function sendMessage(text) {
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  const trace = [];
 
   while (true) {
     const { value, done } = await reader.read();
@@ -206,18 +220,20 @@ async function sendMessage(text) {
       if (!line.startsWith('data:')) continue;
       let event;
       try { event = JSON.parse(line.slice(5).trim()); } catch { continue; }
-      if (event.type === 'tool_call' || event.type === 'tool_result') addToolCard(event);
-      else if (event.type === 'final') {
-        finishPending();
+      if (event.type === 'tool_call' || event.type === 'tool_result') {
+        trace.push(event);
+        renderPending(trace);
+      } else if (event.type === 'final') {
         const reply = event.reply || '(no reply)';
-        addMessage('assistant', reply);
+        addReply({ text: reply, cards: event.cards ?? null, trace });
         conversation.push({ role: 'user', text }, { role: 'assistant', text: reply });
         if (conversation.length > HISTORY_TURNS * 4) conversation = conversation.slice(-HISTORY_TURNS * 2);
         // An order can be placed inside the chat turn, and the stream carries no
         // order event: ask for the order as soon as the turn ends.
         refreshOrder().catch(() => {});
       } else if (event.type === 'error') {
-        finishPending();
+        const pending = $('#thread').querySelector('.assistant-pending');
+        if (pending) pending.remove();
         addMessage('assistant', `Something broke: ${event.message}`);
       } else if (event.type === 'cart') {
         renderCart(event.cart);
@@ -230,7 +246,8 @@ async function sendMessage(text) {
       }
     }
   }
-  finishPending();
+  const leftover = $('#thread').querySelector('.assistant-pending');
+  if (leftover) leftover.remove();
   $('#send').disabled = false;
   input.focus();
 }

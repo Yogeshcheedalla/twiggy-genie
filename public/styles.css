@@ -118,17 +118,70 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 .bubble.md .md-title { display: block; font-weight: 600; }
 .bubble.md .md-rest { display: block; color: var(--muted); font-size: 13px; }
 
-.trace { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px; }
-.tool {
-  display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted);
-  background: #0e1319; border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px;
+/* An assistant turn is a column beside the avatar: the answer, then the rows the
+   tools returned, then the trace as a footnote. */
+.say { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.thinking { color: var(--muted); font-size: 13px; padding: 6px 2px; }
+
+/* --------------------------------------------------- the answer's own rows -- */
+/* A restaurant list: one row per place, the six facts aligned on one line, the
+   name carrying the weight. Same surface and border as the side panel's cards,
+   because it is the same information at the same size. */
+.rcards { display: grid; gap: 6px; }
+.rcard {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  padding: 9px 11px; min-width: 0;
 }
-.tool .name { color: #b8c6d8; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
-.tool .ok { color: var(--green); }
-.tool .bad { color: var(--red); }
-.tool details { margin-left: auto; }
-.tool summary { cursor: pointer; color: #55637a; }
-.tool pre { max-height: 220px; overflow: auto; margin: 6px 0 0; font-size: 11.5px; color: #9fb0c4; }
+.rcard .rrow { display: flex; align-items: baseline; gap: 8px; justify-content: space-between; }
+.rcard .rname { font-weight: 600; font-size: 14px; color: #fff; }
+.rcard .rrating { font-size: 12px; color: #ffcf9e; white-space: nowrap; }
+.rcard .rmeta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 3px; font-size: 12.5px; color: var(--muted); }
+.rcard .rmeta-item { white-space: nowrap; }
+.rcard .rfrom { color: var(--text); }
+.rcard .rshut { color: #ffcf9e; }
+.rcard .rnote { margin-top: 4px; font-size: 12px; color: #6d7889; }
+
+/* A menu: the restaurant once, then a row per dish with its diet, spice and
+   allergens as tags. */
+.dcards { display: grid; gap: 6px; }
+.dhead { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 0 2px; }
+.dhead .drest { font-weight: 650; font-size: 13.5px; color: #fff; }
+.dhead .dsub { font-size: 12px; color: var(--muted); }
+.dcard {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  padding: 8px 11px; min-width: 0;
+}
+.dcard .drow { display: flex; align-items: center; gap: 8px; }
+.dcard .dname { font-size: 13.5px; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.dcard .dprice { margin-left: auto; font-size: 13px; color: var(--text); white-space: nowrap; }
+.vdot { width: 9px; height: 9px; border-radius: 2px; flex: 0 0 9px; border: 1px solid var(--green); }
+.vdot.veg { background: var(--green); }
+.vdot.egg { background: #e8c04a; border-color: #e8c04a; }
+.vdot.nonveg { background: #c4453a; border-color: #c4453a; }
+.dtags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; padding-left: 17px; }
+.dtag {
+  font-size: 11px; color: var(--muted); border: 1px solid var(--line);
+  border-radius: 999px; padding: 1px 7px; background: #0e1319;
+}
+.dtag.allergen { color: #ffcf9e; border-color: #4a3520; background: #241a12; }
+.dtag.blocked { color: #ffb4a2; border-color: #4a2b22; background: #241413; }
+.dwhy { margin-top: 5px; padding-left: 17px; font-size: 12px; color: #ffb4a2; }
+
+/* ------------------------------------------------------------- the trace -- */
+/* A footnote, not a second answer: one muted line per tool call, the payload
+   folded away behind the toggle. */
+.footnote { display: grid; gap: 2px; padding: 2px 2px 0; }
+.footnote .flabel { font-size: 11px; color: #55637a; letter-spacing: .02em; }
+.tline { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: #6d7889; }
+.tline .tick { font-size: 11px; }
+.tline .tick.ok { color: #3d8f6f; }
+.tline .tick.bad { color: #b4544f; }
+.tline .tname { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #7d8ca0; }
+.tline .tsum { color: #55637a; }
+.tline details { margin-left: auto; }
+.tline summary { cursor: pointer; color: #3f4b5c; font-size: 10.5px; list-style: none; }
+.tline summary::-webkit-details-marker { display: none; }
+.tline pre { max-height: 200px; overflow: auto; margin: 4px 0 0; font-size: 11px; color: #9fb0c4; background: #0e1319; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 
 .composer { padding: 10px 22px 20px; border-top: 1px solid var(--line); background: rgba(10,12,16,.6); }
 .suggestions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -218,7 +271,12 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
   .bubble { padding: 10px 12px; font-size: 14.5px; }
   .bubble.md .md-rest { font-size: 13.5px; }
   .bubble.md ul, .bubble.md ol { padding-left: 18px; }
-  .tool { font-size: 12px; padding: 5px 8px; }
+  .rcard { padding: 8px 10px; }
+  .rcard .rname { font-size: 13.5px; }
+  .rcard .rmeta { gap: 3px 8px; font-size: 12px; }
+  .dcard { padding: 7px 10px; }
+  .dtags { padding-left: 17px; }
+  .tline { font-size: 11px; }
 
   .composer { position: sticky; bottom: 0; padding: 8px 12px 14px; background: var(--ink); border-top: 1px solid var(--line); }
   .suggestions { overflow-x: auto; flex-wrap: nowrap; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }

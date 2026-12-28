@@ -1,0 +1,55 @@
+/**
+ * The cart panel's own words.
+ *
+ * On the morning of the walkthrough the cart showed 2 x Peanut Chikki, a total of
+ * Rs 239 and an orange "Preview & place order" button. Pressing it did nothing
+ * visible, because the kitchen was closed: the preview was refused, the panel did
+ * not change, and the reason lived in a four-second toast. The cart payload had
+ * carried the warning all along and the panel never drew it.
+ *
+ * These tests pin the two sentences that make a refusal visible where the user is
+ * looking, without a browser.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { cartNotices, placeFailureMessage } from '../public/cart-view.js';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+
+test('a cart whose restaurant is closed says so in the panel', () => {
+  const cart = {
+    items: [{ dish_id: 'd1', name: 'Peanut Chikki (Regular)', qty: 2, unit_price: 100, line_total: 200 }],
+    totals: { subtotal: 200, delivery_fee: 29, taxes: 10, total: 239 },
+    warnings: ['Sweet Corner 85 is closed right now.'],
+  };
+  assert.deepEqual(cartNotices(cart), ['Sweet Corner 85 is closed right now.']);
+});
+
+test('a clean cart adds no line', () => {
+  assert.deepEqual(cartNotices({ items: [], warnings: [] }), []);
+  assert.deepEqual(cartNotices(null), []);
+  assert.deepEqual(cartNotices({ items: [], warnings: ['', '   '] }), []);
+});
+
+test('a refused place keeps the reason on screen and says nothing was ordered', () => {
+  const message = 'Sweet Corner 85 is closed right now (10:00-23:00).';
+  const shown = placeFailureMessage(new Error(message));
+  assert.match(shown, /closed right now \(10:00-23:00\)/);
+  assert.match(shown, /Nothing was ordered\./);
+});
+
+test('a failure with no message still says something true', () => {
+  const shown = placeFailureMessage(new Error(''));
+  assert.match(shown, /Nothing was ordered/);
+  assert.ok(shown.trim().length > 10);
+});
+
+test('the panel is wired to those words', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
+  const app = fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8');
+  assert.match(html, /id="cart-notice"/, 'the cart card has somewhere to put the line');
+  assert.match(app, /cartNotices\(/, 'renderCart draws the cart warnings');
+  assert.match(app, /placeFailureMessage\(/, 'a refused place writes its reason into the panel');
+});

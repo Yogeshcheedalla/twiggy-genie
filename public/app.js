@@ -1,6 +1,7 @@
 /* Twiggy Genie UI. No framework, no build step: fetch, DOM, one SSE reader. */
 
 import { renderMarkdown } from './markdown.js';
+import { cartNotices, placeFailureMessage } from './cart-view.js';
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, cls, text) => {
@@ -237,6 +238,10 @@ function renderCart(cart) {
   body.innerHTML = '';
   totals.innerHTML = '';
   $('#btn-place').disabled = !(cart?.items?.length);
+  // The cart's own warnings (a closed kitchen, a line that no longer passes the
+  // profile rules) belong in the panel, not in a toast that disappears before the
+  // user has read it. This is what made a refused order look like a dead button.
+  showNotice(cartNotices(cart).join(' '));
 
   if (!cart || !cart.items?.length) {
     body.className = 'muted';
@@ -282,6 +287,14 @@ function row(label, value) {
   return line;
 }
 
+/** One line of context under the totals: why the button will refuse, or why it did. */
+function showNotice(message) {
+  const node = $('#cart-notice');
+  const text = String(message ?? '').trim();
+  node.textContent = text;
+  node.classList.toggle('hidden', !text);
+}
+
 async function refreshCart() {
   const data = await api('/api/cart');
   renderCart(data);
@@ -309,9 +322,11 @@ async function placeOrder() {
     });
     if (!placed.ok) throw Object.assign(new Error(placed.error.message), { code: placed.error.code });
     toast(`Ordered ${placed.order.code} — arriving in about ${placed.order.eta_minutes} minutes.`);
+    showNotice('');
     await refreshCart();
     await refreshOrder();
   } catch (err) {
+    showNotice(placeFailureMessage(err));
     toast(err.message);
   } finally {
     button.textContent = 'Preview & place order';

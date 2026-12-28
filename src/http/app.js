@@ -272,6 +272,9 @@ export function createApp() {
       send({
         type: 'final',
         reply: result.reply,
+        // The rows the bubble draws under the answer: the tool result's own
+        // restaurants or dishes, so the list can never disagree with the search.
+        cards: result.cards ?? null,
         meta: {
           provider: result.provider,
           model: result.model,

@@ -7,7 +7,10 @@
 import { providerChain, modelFor, callModel, estimateCost } from './providers.js';
 import { createToolset, TOOL_SPECS } from './tools.js';
 import { runStub } from './stub.js';
-import { buildFacts, factSheet, contradictions, answerFromFacts, stripRuleIds } from './grounding.js';
+import {
+  buildFacts, factSheet, contradictions, answerFromFacts, stripRuleIds,
+  cardsFromFacts, payloadProblem, stripPayload, proseIsUsable, stripRepeatedTable,
+} from './grounding.js';
 import { recordEvent } from '../services/audit.js';
 import { fence } from '../domain/injection.js';
 
@@ -100,7 +103,7 @@ export async function runAgent({ userId, profile, text, history = [], emit = () 
 
   if (!chain.length) {
     const result = await runStub({ text, history, toolset, profile, emit });
-    return { ...result, provider: 'stub', model: 'stub', latency_ms: Date.now() - started, usage: { input: 0, output: 0 }, cost_usd: 0 };
+    return { ...result, cards: cardsFromFacts(buildFacts(result.calls ?? [])), provider: 'stub', model: 'stub', latency_ms: Date.now() - started, usage: { input: 0, output: 0 }, cost_usd: 0 };
   }
 
   // One turn walks the chain: the configured provider first, then the next one
@@ -123,6 +126,7 @@ export async function runAgent({ userId, profile, text, history = [], emit = () 
         const facts = buildFacts(calls);
         return {
           reply: answerFromFacts(facts, { city: profile?.city }),
+          cards: cardsFromFacts(facts),
           calls,
           provider: 'stub',
           model: 'stub',
@@ -155,11 +159,38 @@ export async function runAgent({ userId, profile, text, history = [], emit = () 
       } catch {
         // The ledger is for counting these, not for blocking the answer.
       }
+    } else {
+      // A reply that is the tool payload is not an answer. The model copies the
+      // tool message back under a plain "list" prompt, and the bubble showed the
+      // whole search result. Strip the machine output; if no words are left, say
+      // what the payload says, in the words this module builds.
+      const payload = payloadProblem(reply);
+      if (payload) {
+        const prose = stripPayload(reply);
+        reply = proseIsUsable(prose) ? prose : stripRuleIds(answerFromFacts(facts, { city: profile?.city }));
+        try {
+          await recordEvent(userId, 'agent.raw_payload', {
+            problem: payload,
+            said: finalText.slice(0, 500),
+            kept: reply.slice(0, 500),
+            provider,
+            model: modelFor(provider),
+          }, 'agent');
+        } catch {
+          // Counting these is useful; blocking the answer over it is not.
+        }
+      }
     }
+
+    const cards = cardsFromFacts(facts);
+    // The cards carry the same rows in a readable shape, so a table repeating
+    // them would print every restaurant twice.
+    reply = stripRepeatedTable(reply, cards);
 
     const model = modelFor(provider);
     return {
       reply,
+      cards,
       calls,
       provider,
       model,
@@ -177,6 +208,7 @@ export async function runAgent({ userId, profile, text, history = [], emit = () 
   const fallback = await runStub({ text, history, toolset, profile, emit });
   return {
     ...fallback,
+    cards: cardsFromFacts(buildFacts(fallback.calls ?? [])),
     provider: 'stub',
     model: 'stub',
     requested_provider: chain[0],

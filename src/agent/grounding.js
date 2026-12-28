@@ -20,6 +20,9 @@ const rupee = (n) => (n == null ? null : `Rs ${Number(n)}`);
 export function buildFacts(calls = []) {
   const restaurants = new Map();
   const dishes = new Map();
+  // The menus as the browser draws them: every dish, including the ones the
+  // profile rules refuse, because "why can't I have that?" needs the refused row.
+  const menus = [];
   const totals = [];
   const orders = [];
   const cartLines = [];
@@ -48,6 +51,7 @@ export function buildFacts(calls = []) {
       cuisine: row.cuisine ?? existing?.cuisine ?? null,
       city: row.city ?? existing?.city ?? null,
       eta_minutes: row.eta_minutes ?? existing?.eta_minutes ?? null,
+      distance_km: row.distance_km ?? existing?.distance_km ?? null,
       cheapest_dish: row.cheapest_matching_dish ?? existing?.cheapest_dish ?? null,
       rating: row.rating ?? existing?.rating ?? null,
       open_hours: row.open_hours ?? existing?.open_hours ?? null,
@@ -125,6 +129,22 @@ export function buildFacts(calls = []) {
         counts.menus += 1;
         const restaurant = result.restaurant;
         rememberRestaurant(restaurant);
+        menus.push({
+          restaurant: {
+            name: restaurant?.name ?? null,
+            cuisine: restaurant?.cuisine ?? null,
+            distance_km: result.distance_km ?? null,
+          },
+          dishes: (result.dishes ?? []).map((dish) => ({
+            name: dish.name,
+            price: dish.price,
+            veg_type: dish.veg_type ?? null,
+            spice_level: dish.spice_level ?? null,
+            allergens: dish.allergens ?? [],
+            blocked: Boolean(dish.blocked),
+            reason: dish.blocked_rules?.[0]?.message ?? null,
+          })),
+        });
         for (const dish of result.dishes ?? []) {
           if (dish.blocked) continue;
           counts.menu_dishes += 1;
@@ -168,6 +188,7 @@ export function buildFacts(calls = []) {
     dishMatches,
     restaurants: [...restaurants.values()],
     dishes: [...dishes.values()],
+    menus,
     cartLines,
     totals,
     orders,
@@ -410,4 +431,160 @@ export function answerFromFacts(facts, { city } = {}) {
   }
   const where = city ? ` in ${city}` : '';
   return `Nothing${where} matched that. Tell me a different cuisine, dish or budget and I will look again.`;
+}
+
+/* ------------------------------------------------------- the payload guard -- */
+
+/**
+ * A tool result must never be printed at the user.
+ *
+ * On the live app, "give me restaurants list" came back as the whole
+ * search_restaurants payload: every field, every nested sample dish, braces and
+ * quoted keys down the bubble. The model had been handed the tool message as a
+ * JSON string and copied it back, and nothing between the model and the browser
+ * looked at the shape of the reply. Rule ids were stripped for the same reason;
+ * this is the same bug with a bigger payload.
+ *
+ * Detecting it is a shape question, not a judgement call: prose does not open with
+ * a quoted key, and an answer to a hungry person does not contain a fenced block
+ * full of field names.
+ */
+const QUOTED_KEY = /"[a-z_][a-z0-9_]*"\s*:/i;
+
+export function payloadProblem(text) {
+  const s = String(text ?? '');
+  if (!s.trim()) return null;
+  if (/```[a-z]*\s*\n[\s\S]*?```/i.test(s) && QUOTED_KEY.test(s)) return 'a fenced block holding JSON';
+  if (/\{\s*"[^"\n]+"\s*:/.test(s)) return 'a JSON object with quoted keys';
+  if (/^\s*"[a-z_][a-z0-9_]*"\s*:/im.test(s)) return 'JSON key/value lines';
+  if (/\[\s*\{\s*"/.test(s)) return 'a JSON array of objects';
+  return null;
+}
+
+/** Where the value opened at `start` ends, or the end of the text if it never closes. */
+function matchEnd(s, start) {
+  const open = s[start];
+  const close = open === '{' ? '}' : ']';
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < s.length; i += 1) {
+    const c = s[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === '\\') escaped = true;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') { inString = true; continue; }
+    if (c === open) depth += 1;
+    else if (c === close) {
+      depth -= 1;
+      if (!depth) return i + 1;
+    }
+  }
+  // A truncated payload (the model stopped mid-object) is still a payload.
+  return s.length;
+}
+
+/** The reply with the machine output taken out, and the words it wrote kept. */
+export function stripPayload(text) {
+  let s = String(text ?? '');
+  // A fenced block that carries JSON goes whole, fence and all.
+  s = s.replace(/```[a-z]*\s*\n([\s\S]*?)```/gi, (block, body) => (QUOTED_KEY.test(body) ? ' ' : block));
+
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === '{' || c === '[') {
+      const end = matchEnd(s, i);
+      const region = s.slice(i, end);
+      if (QUOTED_KEY.test(region)) {
+        out += ' ';
+        i = end;
+        continue;
+      }
+    }
+    out += c;
+    i += 1;
+  }
+
+  return out
+    .split('\n')
+    .map((line) => line.replace(/[ \t]{2,}/g, ' ').trim())
+    .filter((line) => line && !/^[,\s;:]+$/.test(line))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** True when what is left after the payload is still an answer worth sending. */
+export function proseIsUsable(text) {
+  const words = String(text ?? '').trim().split(/\s+/).filter((w) => /[a-z]/i.test(w));
+  return words.length >= 5;
+}
+
+/* -------------------------------------------------------------- the cards -- */
+
+/**
+ * The rows the browser draws under the reply.
+ *
+ * They come from the tool result, not from the model's prose, so a card can never
+ * disagree with what the search actually returned. The reply says what it means;
+ * these say what it found.
+ */
+export function cardsFromFacts(facts) {
+  const matched = facts.restaurants.filter((r) => !r.alternative_for);
+  const alternatives = facts.restaurants.filter((r) => r.alternative_for);
+  const restaurants = (matched.length ? matched : alternatives).slice(0, 8);
+  if (restaurants.length) {
+    return {
+      kind: 'restaurants',
+      rows: restaurants.map((r) => ({
+        name: r.name,
+        cuisine: r.cuisine ?? null,
+        rating: r.rating ?? null,
+        distance_km: r.distance_km ?? null,
+        eta_minutes: r.eta_minutes ?? null,
+        from: r.cheapest_dish ?? null,
+        opens_now: r.opens_now !== false,
+        alternative_for: r.alternative_for ?? null,
+      })),
+    };
+  }
+  const menu = (facts.menus ?? []).at(-1);
+  if (menu?.dishes?.length) {
+    return {
+      kind: 'dishes',
+      restaurant: menu.restaurant,
+      rows: menu.dishes.slice(0, 14),
+    };
+  }
+  return null;
+}
+
+/**
+ * A pipe table that only repeats the cards is noise: the same restaurants, in
+ * worse shape, twice. Drop it and let the rows do the work.
+ */
+export function stripRepeatedTable(text, cards) {
+  const names = new Set((cards?.rows ?? []).map((row) => String(row.name ?? '').toLowerCase()).filter(Boolean));
+  if (!names.size) return String(text ?? '');
+  const lines = String(text ?? '').split('\n');
+  const kept = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const isRow = lines[i].includes('|');
+    const isHeader = isRow && i + 1 < lines.length && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1]);
+    if (!isHeader) { kept.push(lines[i]); continue; }
+    let end = i + 2;
+    while (end < lines.length && lines[end].includes('|') && lines[end].trim()) end += 1;
+    const block = lines.slice(i, end).join('\n').toLowerCase();
+    let seen = 0;
+    for (const name of names) if (block.includes(name)) seen += 1;
+    if (seen >= 2) { i = end - 1; continue; }
+    kept.push(...lines.slice(i, end));
+    i = end - 1;
+  }
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }

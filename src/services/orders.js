@@ -4,6 +4,7 @@ import { newId, hmac, timingSafeEqual } from '../lib/ids.js';
 import { nowIso, addMinutes, minutesBetween, seededUnit } from '../lib/time.js';
 import { checkDish, highValue, HIGH_VALUE_LIMIT, priceCart } from '../domain/policy.js';
 import { isWithinOpenHours } from '../domain/geo.js';
+import { now } from '../domain/clock.js';
 import { getOpenCart, getCartView, cartFingerprint, CartError } from './cart.js';
 import { getRestaurant } from './catalog.js';
 import { recordEvent, recordViolation } from './audit.js';
@@ -46,7 +47,7 @@ async function validateCartForOrder(userId, profile, cartView) {
   }
   const restaurant = cartView.restaurant ? await getRestaurant(cartView.restaurant.id) : null;
   if (!restaurant) problems.push({ rule: 'RESTAURANT_NOT_FOUND', message: 'That restaurant is gone.' });
-  else if (!(restaurant.is_open && isWithinOpenHours(restaurant.open_hours))) {
+  else if (!(restaurant.is_open && isWithinOpenHours(restaurant.open_hours, now()))) {
     problems.push({ rule: 'RESTAURANT_CLOSED', message: `${restaurant.name} is closed right now (${restaurant.open_hours}).` });
   }
   for (const p of problems) {

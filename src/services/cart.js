@@ -5,6 +5,7 @@ import { checkDish, priceCart, parseJsonArray } from '../domain/policy.js';
 import { getDish, getRestaurant, rowToDish } from './catalog.js';
 import { recordViolation } from './audit.js';
 import { isWithinOpenHours } from '../domain/geo.js';
+import { now } from '../domain/clock.js';
 
 export class CartError extends Error {
   constructor(code, message, extra = {}) {
@@ -62,7 +63,7 @@ export async function getCartView(userId, profile = {}) {
   const totals = priceCart(items);
   const warnings = [];
   if (items.some((i) => i.blocked)) warnings.push('Some lines no longer pass the profile guardrails. Remove them before ordering.');
-  if (restaurant && !(restaurant.is_open && isWithinOpenHours(restaurant.open_hours))) warnings.push(`${restaurant.name} is closed right now.`);
+  if (restaurant && !(restaurant.is_open && isWithinOpenHours(restaurant.open_hours, now()))) warnings.push(`${restaurant.name} is closed right now.`);
   return {
     cart_id: cart.id,
     restaurant: restaurant ? { id: restaurant.id, name: restaurant.name, city: restaurant.city, cuisine: restaurant.cuisine } : null,
@@ -97,7 +98,7 @@ export async function addToCart(userId, profile, { dish_id, qty = 1, note = null
     for (const v of violations) await recordViolation(userId, v, { dish_id, surface: 'add_to_cart' });
     throw new CartError('GUARDRAIL_BLOCKED', violations[0].message, { violations });
   }
-  if (!(restaurant.is_open && isWithinOpenHours(restaurant.open_hours))) {
+  if (!(restaurant.is_open && isWithinOpenHours(restaurant.open_hours, now()))) {
     throw new CartError('RESTAURANT_CLOSED', `${restaurant.name} is closed right now (${restaurant.open_hours}).`);
   }
 

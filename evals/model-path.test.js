@@ -13,6 +13,11 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { pinClock } from './fixed-clock.js';
+
+// The kitchens open 10:00-23:00 IST; pin an hour inside that so the suite does not
+// grade the clock.
+pinClock();
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 process.env.SQLITE_PATH = path.join(ROOT, 'data/model-path.db');

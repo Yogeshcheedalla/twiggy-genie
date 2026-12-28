@@ -12,6 +12,11 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pinClock } from './fixed-clock.js';
+
+// The kitchens open 10:00-23:00 IST; pin an hour inside that so the suite does not
+// grade the clock.
+pinClock();
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DB = path.join(ROOT, 'data/conversation.db');

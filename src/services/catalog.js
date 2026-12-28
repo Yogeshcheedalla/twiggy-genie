@@ -1,5 +1,6 @@
 import { query } from '../db/index.js';
 import { haversineKm, travelMinutes, etaMinutes, isWithinOpenHours, normaliseCity } from '../domain/geo.js';
+import { now } from '../domain/clock.js';
 import { checkDish, dishAllergens, dietAllowsDish, canonicalAllergens, parseJsonArray } from '../domain/policy.js';
 
 export function rowToRestaurant(row) {
@@ -176,7 +177,7 @@ export async function searchRestaurants(options = {}) {
   const origin = profile.lat != null && profile.lng != null ? { lat: profile.lat, lng: profile.lng } : null;
   const results = [];
   for (const restaurant of restaurants) {
-    const openNow = restaurant.is_open && isWithinOpenHours(restaurant.open_hours);
+    const openNow = restaurant.is_open && isWithinOpenHours(restaurant.open_hours, now());
     if (open_only && !openNow) continue;
     const dishes = byRestaurant.get(restaurant.id) ?? [];
     if (!dishes.length) continue;

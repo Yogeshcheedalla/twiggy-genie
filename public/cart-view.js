@@ -72,3 +72,17 @@ export function staleCartNotice(updatedAt, nowMs = Date.now()) {
   const when = new Date(then).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
   return `This cart was last changed on ${when}. Clear it if you want a fresh start.`;
 }
+
+/**
+ * What Today's special offers once the dish is already in the cart.
+ *
+ * The card kept saying "Add to cart" with one Lemon Rice already in the cart, so
+ * tapping it again silently made it two. The offer is now honest and still one tap:
+ * the button says how many are in the cart and adds one more when tapped.
+ */
+export function specialButtonState(cart, dishId) {
+  const line = (cart?.items ?? []).find((item) => item.dish_id === dishId);
+  const qty = Number(line?.qty ?? 0);
+  if (!qty) return { label: 'Add to cart', qty: 0 };
+  return { label: `Add one more (${qty} in cart)`, qty };
+}

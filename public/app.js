@@ -2,7 +2,7 @@
 
 import { renderMarkdown } from './markdown.js';
 import { cardsHtml, traceHtml } from './chat-view.js';
-import { cartNotices, placeFailureMessage, noticeText, stepQty, canStep, staleCartNotice } from './cart-view.js';
+import { cartNotices, placeFailureMessage, noticeText, stepQty, canStep, staleCartNotice, specialButtonState } from './cart-view.js';
 import { orderCardState } from './order-view.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -45,6 +45,10 @@ async function api(path, options = {}) {
 function toast(message, ms = 4200) {
   const node = $('#toast');
   node.textContent = message;
+  // Clear of the composer: the chips and the input sit at the bottom of the page
+  // on a phone, and the toast used to land on top of both of them.
+  const composer = document.querySelector('.composer');
+  node.style.bottom = `${Math.round((composer?.getBoundingClientRect().height ?? 0) + 14)}px`;
   node.classList.remove('hidden');
   clearTimeout(toast.t);
   toast.t = setTimeout(() => node.classList.add('hidden'), ms);
@@ -255,6 +259,8 @@ async function sendMessage(text) {
 /* ------------------------------------------------------------------ cart -- */
 
 function renderCart(cart) {
+  lastCart = cart;
+  applySpecialButton();
   const body = $('#cart-body');
   const totals = $('#cart-totals');
   body.innerHTML = '';
@@ -337,6 +343,17 @@ async function refreshCart() {
   renderCart(data);
 }
 
+/** The dish Today's special is offering, and the cart it is being offered against. */
+let specialDishId = null;
+let lastCart = null;
+
+/** The special's button says what tapping it will do, given what is already in the cart. */
+function applySpecialButton() {
+  const button = $('#btn-special');
+  if (!specialDishId || !button) return;
+  button.textContent = specialButtonState(lastCart, specialDishId).label;
+}
+
 /** Today's special: one dish, picked by the server from the date, filtered by the profile. */
 async function refreshSpecial() {
   const card = $('#special-card');
@@ -348,19 +365,22 @@ async function refreshSpecial() {
     return;
   }
   card.classList.remove('hidden');
+  specialDishId = data.special.dish_id;
   $('#special-day').textContent = data.day;
   body.className = '';
   body.innerHTML = '';
   body.append(el('div', 'special-name', data.special.name));
   body.append(el('div', 'special-meta', `${data.special.restaurant.name} - ${data.special.restaurant.cuisine} - Rs ${data.special.price}`));
   button.disabled = false;
+  applySpecialButton();
   button.onclick = async () => {
     button.disabled = true;
     try {
       const cart = await api('/api/cart/items', { method: 'POST', body: { dish_id: data.special.dish_id, qty: 1 } });
       placeFailure = '';
       renderCart(cart);
-      toast(`Added ${data.special.name}.`);
+      const qty = specialButtonState(cart, data.special.dish_id).qty;
+      toast(`${data.special.name} in the cart: ${qty}.`);
     } catch (err) {
       placeFailure = placeFailureMessage(err);
       toast(err.message);

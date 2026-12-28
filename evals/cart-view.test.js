@@ -14,7 +14,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cartNotices, placeFailureMessage, noticeText, staleCartNotice } from '../public/cart-view.js';
+import { cartNotices, placeFailureMessage, noticeText, staleCartNotice, specialButtonState } from '../public/cart-view.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -71,4 +71,12 @@ test('a cart left for days says how old it is instead of reading as live', () =>
   assert.match(old, /Clear it/);
   assert.equal(staleCartNotice(null, now), '');
   assert.equal(staleCartNotice('not a date', now), '');
+});
+
+test("today's special says how many are already in the cart", () => {
+  const cart = { items: [{ dish_id: 'D1', name: 'Lemon Rice (Regular)', qty: 2 }] };
+  assert.deepEqual(specialButtonState({ items: [] }, 'D1'), { label: 'Add to cart', qty: 0 }, 'an empty cart still offers the dish');
+  assert.equal(specialButtonState(cart, 'D1').label, 'Add one more (2 in cart)', 'and once it is in the cart the button says so');
+  assert.equal(specialButtonState(cart, 'D9').label, 'Add to cart', 'a different dish is not the special');
+  assert.equal(specialButtonState(null, 'D1').label, 'Add to cart', 'no cart yet is not a crash');
 });

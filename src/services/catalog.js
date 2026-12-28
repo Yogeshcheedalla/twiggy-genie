@@ -216,11 +216,17 @@ export async function searchRestaurants(options = {}) {
   const allergens = canonicalAllergens([...(exclude_allergens ?? []), ...(profile.allergens ?? [])]);
   const effectiveProfile = { ...profile, diet, allergens };
   const byRestaurant = new Map();
+  // Why a dish was dropped matters. "Nothing matched chinese" when the real reason
+  // is a soy allergy invites the user to try again, and the next try can be the one
+  // that hurts them.
+  const blockedReasons = new Set();
   for (const row of dishRows) {
     const dish = rowToDish(row);
-    if (!dietAllowsDish(dish, diet)) continue;
     const violations = checkDish(dish, effectiveProfile);
-    if (violations.length) continue;
+    if (violations.length) {
+      for (const violation of violations) blockedReasons.add(violation.message);
+      continue;
+    }
     if (!byRestaurant.has(dish.restaurant_id)) byRestaurant.set(dish.restaurant_id, []);
     byRestaurant.get(dish.restaurant_id).push(dish);
   }
@@ -250,6 +256,22 @@ export async function searchRestaurants(options = {}) {
 
   results.sort((a, b) => b._score - a._score || a.eta_minutes - b.eta_minutes);
   const trimmed = results.slice(0, Math.min(Number(limit) || 10, 25)).map(({ _score, ...rest }) => rest);
+
+  // The listings are there; the profile rules took every dish off the table. Name the
+  // rule rather than reporting an empty catalogue.
+  if (!trimmed.length && restaurants.length && !byRestaurant.size && blockedReasons.size) {
+    const reasons = [...blockedReasons].slice(0, 3);
+    return {
+      restaurants: [],
+      count: 0,
+      blocked_by_profile: reasons,
+      places_matched: restaurants.length,
+      applied_filters: {
+        city: cityName, cuisine, text: searchText, max_price, min_price, min_rating, max_eta_minutes, diet, exclude_allergens: allergens, open_only,
+      },
+      note: `${restaurants.length} place(s) match${term ? ` "${term}"` : ''}, but nothing on their menus can be ordered for this profile: ${reasons.join('; ')}.`,
+    };
+  }
 
   // Nothing open, and that is the whole reason. The same search without the open
   // filter has rows, so the catalogue is not missing the food - the hour is wrong.

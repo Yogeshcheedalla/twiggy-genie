@@ -116,3 +116,32 @@ test('a search emptied by opening hours says so, instead of saying the catalogue
     pinClock();
   }
 });
+
+test('a soy allergy is the reason, not "nothing matched"', async () => {
+  // The live run failed four intents on this one sentence: "chinese food, I am
+  // allergic to soy" in four cities came back as "Nothing matched chinese", which
+  // invites the user to try again - and the next try is the one that can hurt them.
+  const allergic = { diet: 'veg', allergens: ['soy'], city: 'Bengaluru', budget: null };
+  const out = await searchRestaurants({ cuisine: 'chinese', profile: allergic, limit: 5 });
+  assert.deepEqual(out.restaurants, [], 'nothing there can be ordered for this profile');
+  assert.ok(out.blocked_by_profile?.length, 'and the result says why');
+  assert.ok(out.blocked_by_profile.some((m) => /soy/i.test(m)), 'naming the soy allergy');
+  assert.match(out.note, /nothing on their menus can be ordered/);
+  assert.doesNotMatch(out.note, /No listing uses/, 'the listings exist, so that sentence would be false');
+
+  const facts = buildFacts([{ name: 'search_restaurants', result: out }]);
+  const answer = answerFromFacts(facts, { city: 'Bengaluru' });
+  assert.match(answer, /soy/i, 'the answer names the allergy');
+  assert.match(answer, /chinese/i, 'and the thing the user asked for');
+  assert.doesNotMatch(answer, /nothing matched/i);
+  assert.match(factSheet(facts), /ruled out by this profile/);
+  assert.ok(contradictions('Nothing matched "chinese".', facts).length, 'so the model cannot say nothing matched');
+});
+
+test('a city that really has no such listing still says that', async () => {
+  const allergic = { diet: 'veg', allergens: ['soy'], city: 'Hyderabad', budget: null };
+  const out = await searchRestaurants({ cuisine: 'chinese', profile: allergic, limit: 5 });
+  assert.deepEqual(out.restaurants, []);
+  assert.equal(out.blocked_by_profile, undefined, 'no listing to block: the word is the reason');
+  assert.match(out.note, /No listing uses "chinese"/);
+});

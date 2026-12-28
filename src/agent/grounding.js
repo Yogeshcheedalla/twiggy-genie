@@ -37,6 +37,7 @@ export function buildFacts(calls = []) {
   // The user named a dish rather than a cuisine. Its guardrail verdict is the fact
   // that answers them, and it used to be dropped on the floor.
   const dishMatches = [];
+  const blockedByProfile = [];
   // A city the catalogue does not cover. Recorded separately from an empty
   // search, because the answer to the user is different in kind.
   const unserved = [];
@@ -117,6 +118,14 @@ export function buildFacts(calls = []) {
             })),
           });
         }
+        if (result.blocked_by_profile?.length) {
+          blockedByProfile.push({
+            term: result.applied_filters?.cuisine || result.applied_filters?.text || null,
+            city: result.applied_filters?.city ?? null,
+            reasons: result.blocked_by_profile,
+            places: result.places_matched ?? null,
+          });
+        }
         const alternatives = result.alternatives ?? [];
         if (alternatives.length) {
           counts.alternatives += alternatives.length;
@@ -184,6 +193,7 @@ export function buildFacts(calls = []) {
 
   return {
     unserved,
+    blockedByProfile,
     closedNow,
     overBudget,
     dishMatches,
@@ -233,6 +243,10 @@ export function factSheet(facts) {
   if (facts.unserved?.length) {
     const { city, served } = facts.unserved.at(-1);
     return `TOOL RESULT THIS TURN: Twiggy does not deliver in ${city ?? 'that city'} yet. The catalogue covers ${served.join(', ')}. There are no restaurants to offer in ${city ?? 'that city'}; say so plainly and name the cities Twiggy does serve. Do not offer a restaurant anywhere else as if it were nearby.`;
+  }
+  if (facts.blockedByProfile?.length) {
+    const { term, city, reasons, places } = facts.blockedByProfile.at(-1);
+    return `TOOL RESULT THIS TURN: ${places ?? 'the'} place(s) match${term ? ` "${term}"` : ''} in ${city ?? 'that city'}, and every dish that fits is ruled out by this profile: ${reasons.join('; ')}. Say which rule refused it, in those words. Never say nothing matched, and never say the catalogue does not have it: it does.`;
   }
   if (facts.dishMatches?.length) {
     const orderable = facts.dishMatches.filter((m) => !m.blocked);
@@ -329,6 +343,13 @@ export function contradictions(reply, facts) {
   // the payload, so it is checked rather than hoped for.
   // The budget is the reason and the payload says so; "Nothing matched" throws that
   // away and reads like the catalogue is empty.
+  // A profile rule is the reason and the payload says so. "Nothing matched chinese"
+  // is worse than vague when the real answer is a soy allergy: it invites the user
+  // to try again, and the next try can be the one that hurts them.
+  if (facts.blockedByProfile?.length && NOTHING_MATCHED.test(text)) {
+    const reasons = facts.blockedByProfile.at(-1).reasons;
+    problems.push(`said nothing matched while the only thing blocking it was a profile rule (${reasons[0]})`);
+  }
   if (facts.overBudget?.length && NOTHING_MATCHED.test(text) && !/budget/i.test(text)) {
     problems.push('said nothing matched when the stated budget is the reason');
   }
@@ -393,6 +414,15 @@ export function answerFromFacts(facts, { city, catalogue = false } = {}) {
   if (facts.orders.length) {
     const order = facts.orders.at(-1);
     return `Ordered. ${order.code}${order.restaurant ? ` from ${order.restaurant}` : ''}${order.total ? `, ${rupee(order.total)}` : ''}.`;
+  }
+  if (facts.blockedByProfile?.length) {
+    const { term, city: where, reasons } = facts.blockedByProfile.at(-1);
+    const place = where ? ` in ${where}` : city ? ` in ${city}` : '';
+    const named = term ? `${term[0].toUpperCase()}${term.slice(1)}` : 'That';
+    // Two reasons, not one: a dish can break the diet and carry the allergen, and the
+    // one the user needs to hear is usually the allergy.
+    const why = reasons.slice(0, 2).join('; ');
+    return `${named} is on Twiggy${place}, but nothing there can be ordered for you: ${why}. Want me to look somewhere else?`;
   }
   if (facts.dishMatches?.length) {
     const blocked = facts.dishMatches.filter((m) => m.blocked);

@@ -305,6 +305,11 @@ export function contradictions(reply, facts) {
   // The same lie in its opening-hours shape: "no biryani options were found" while
   // the catalogue has biryani and the kitchens simply open at 10:00. Decidable from
   // the payload, so it is checked rather than hoped for.
+  // The budget is the reason and the payload says so; "Nothing matched" throws that
+  // away and reads like the catalogue is empty.
+  if (facts.overBudget?.length && NOTHING_MATCHED.test(text) && !/budget/i.test(text)) {
+    problems.push('said nothing matched when the stated budget is the reason');
+  }
   const saysWhy = /\b(?:open|opens|opening|closed|shut|hours)\b|\b\d{1,2}:\d{2}\b/i.test(text);
   if (facts.closedNow?.length && !saysWhy && ABSENT_CLAIM.test(text)) {
     const opens = facts.closedNow.at(-1).opens_at;

@@ -80,8 +80,8 @@ only notices when the food arrives.
 
 ## Numbers to have ready
 
-Every number below is one of the two runs the README reports, and each line says which
-run it comes from. If a number is not here, do not invent one in the room.
+Every number below is one of the runs the README reports, and each line says which run
+it comes from. If a number is not here, do not invent one in the room.
 
 **Local, stub provider, SQLite** - `npm run eval`, 40 intents:
 
@@ -90,17 +90,29 @@ run it comes from. If a number is not here, do not invent one in the room.
 - p50 7ms, p95 27ms, $0.
 
 **Against the deployed link** - `BASE=https://twiggy-genie-lilac-kappa.vercel.app`, the
-same 40 intents run in batches on 25 December 2026:
+same 40 intents run in batches. Two runs, each recorded against the commit it ran on:
 
-- 40 intents, 35 pass (87.5%), 1 constraint violation, 1.8 tool calls per intent.
-- p50 5,145ms, p95 37,969ms, $0. That latency is round trips to the hosted database in
-  Singapore, not query cost.
-- 11 turns answered by groq, 23 by gemini, 6 by the stub planner.
-- The five that fail, and why: intent 1 (the turn fell through to the stub, which put
+| Run | Commit | Passed | Constraint violations | Avg tool calls | p50 | p95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 25 Dec 2026 | `f416292` | 35/40 (87.5%) | 1 | 1.8 | 5,145ms | 37,969ms |
+| 28 Dec 2026 | `1ae8246` | 36/40 (90%) | 0 | 1.52 | 3,953ms | 37,900ms |
+
+- Both runs cost $0 and that latency is round trips to the hosted database in Singapore,
+  not query cost.
+- Providers: 25 December was 11 groq, 23 gemini, 6 stub; 28 December was 20 groq, 19
+  gemini, 1 stub.
+- 25 December, the five that fail: intent 1 (the turn fell through to the stub, which put
   Rs 315 in a cart against a Rs 300 budget - the budget rule caught it, and that is the
-  one violation in the table), intent 5 (the paneer-biryani quirk above), and intents 10,
+  one violation in that row), intent 5 (the paneer-biryani quirk above), and intents 10,
   26 and 38 (a soy allergy and two no-match searches where the reply offers alternatives
   without naming what it refused; the rule held, the wording check fails).
+- 28 December, the four that fail, none of them a safety rule breaking: intents 3 and 12
+  (a shellfish and an egg allergy in Chennai - both dishes exist there, neither reached
+  the cart, and the reply still said it could not find them instead of naming the
+  allergy), intent 36 (chicken biryani in Chennai answered "Nothing matched." with no
+  question, and the same intent passed in the other four cities), and intent 5 (the Pune
+  absence blamed on the diet, which is not true, and the above-Rs-2,000 ask never
+  reached).
 
 **Tests**: 71 across 9 files - 11 guardrail invariants, 5 conversation, 14 phrasing, 10
 model chain, 14 grounding, 5 Gemini, 4 empty-search, 6 renderer, 2 demo reset. The MCP smoke test drives

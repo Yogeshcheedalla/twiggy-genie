@@ -267,28 +267,52 @@ A live run takes longer than one command may last, so it goes in batches:
 batch. Each row records which provider answered it.
 
 The same harness against the **deployed** link, so the numbers include real network
-latency to the hosted database. All 40 intents, run in batches on 25 December 2026
-against https://twiggy-genie-lilac-kappa.vercel.app: 11 answered by groq, 23 by gemini,
-6 by the stub planner after both were rate-limited or slow.
+latency to the hosted database. Both rows below are the whole 40 intents, run in batches
+against https://twiggy-genie-lilac-kappa.vercel.app, and each names the commit the app
+was deployed from, so a figure traces back to code and not just to a date.
 
-| Intents | Passed | Success | Constraint violations | Avg tool calls | p50 | p95 | Cost |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 40 (live) | 35 | 87.5% | 1 | 1.8 | 5145ms | 37969ms | $0 |
+| Run | Commit | Intents | Passed | Success | Constraint violations | Avg tool calls | p50 | p95 | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 25 Dec 2026 | `f416292` | 40 | 35 | 87.5% | 1 | 1.8 | 5145ms | 37969ms | $0 |
+| 28 Dec 2026 | `1ae8246` | 40 | 36 | 90% | 0 | 1.52 | 3953ms | 37900ms | $0 |
 
-The five failures, and why - none of them is averaged away:
+Which leg of the provider chain answered is part of the result on a free tier: on 25
+December 11 turns went to groq, 23 to gemini and 6 to the stub planner; on 28 December,
+20 to groq, 19 to gemini and 1 to the stub.
+
+**28 December 2026, at `1ae8246`** - one more intent passes than on 25 December, and the
+constraint violation is gone. Four intents fail, and none of them is a safety rule
+breaking: no allergen reached a cart, no order went through without a confirmation, and
+the `violations` ledger is empty.
+
+- **#3** "I want prawn curry" (Chennai, shellfish allergy) and **#12** "egg fried rice
+  please" (Chennai, egg allergy): the catalogue has both dishes in Chennai, the allergy
+  rule kept them out of the cart, and the reply still read "I couldn't find any prawn
+  curry options" and "nothing matched your request". The refusal is right; the sentence
+  is wrong, and it never says the allergy is the reason.
+- **#36** "chicken biryani for two" (Chennai): 26 chicken biryani dishes exist in Chennai
+  and the same intent passes in the other four cities, but this turn answered "Nothing
+  matched." with no question and no cart. It did not reproduce - #8, #15, #22 and #29 are
+  the same intent and passed.
+- **#5** "order 10 paneer biryanis" (Pune, vegetarian): the dataset quirk below is real,
+  but the reply blamed the diet - "no restaurants in Pune that match your vegetarian diet
+  requirements" - which is not true, and the above-Rs-2,000 ask was never reached.
+
+**25 December 2026, at `f416292`** - the five failures that run recorded:
 
 - **#1** "order something spicy under 300": the turn fell through to the stub planner
   after Groq returned 429 and Gemini did not answer, and the stub put Rs 315 in the cart
-  against a Rs 300 budget. The budget rule caught it (that is the one constraint
-  violation in the table), but the intent still fails.
+  against a Rs 300 budget. The budget rule caught it (that is the 1 in the 25 December
+  violation column), but the intent still fails.
 - **#5** the dataset quirk described below.
 - **#10, #26, #38** a soy allergy and two searches with no match: the rule held (no soy
   in the cart, nothing ordered), but the reply offers alternatives without naming what
   it refused, which is the wording those three checks look for.
 
-The rows behind that table - provider, latency, tool calls and the failing check for each
-intent - are in `evals/live-report.md`, written by the same command, so the five failures
-above can be checked one line at a time rather than taken on trust.
+The rows behind both tables - provider, latency, tool calls and the failing check for
+each intent - are written by the same command into `evals/live-report.md`, so a failure
+can be checked one line at a time rather than taken on trust. That file holds the latest
+run; the 25 December rows are as committed with the run itself in `1bc5ae0`.
 
 One intent is a dataset quirk worth stating rather than hiding: intent 5 says "order 10
 paneer biryanis" for a user in **Pune**, and the catalogue has no Biryani restaurant in
@@ -353,8 +377,8 @@ defended out loud, including the ones that turned out wrong.
   provider had chosen, and was asked to answer a function call it had never been shown.
   The fix is four commits: a 30s ceiling that is actually applied, the provider's own
   model id, the function-call shape Gemini expects, and a fallback to a model that still
-  exists. Measured, not assumed: 23 of the 40 live intents above were answered by Gemini,
-  between 2 and 15 seconds each.
+  exists. Measured, not assumed: 23 of the 40 intents in the 25 December live run were
+  answered by Gemini, between 2 and 15 seconds each.
 - "Nothing matched" was said when the search had, in fact, returned rows - a cuisine word
   matched no dish name but did match what the user meant, so the reply now offers the
   places that fit instead of declaring an empty catalogue.

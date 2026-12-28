@@ -237,6 +237,18 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 .step:disabled { opacity: .35; }
 .qty-num { min-width: 14px; text-align: center; font-size: 12.5px; }
 
+/* The account panel's order history: one row per order, the state in a word. */
+.history-wrap { display: grid; gap: 8px; }
+.history { display: grid; gap: 8px; max-height: 360px; overflow-y: auto; }
+.hrow { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: #0e1319; }
+.hhead { display: flex; align-items: baseline; gap: 8px; justify-content: space-between; }
+.hrest { font-size: 13.5px; font-weight: 600; color: #fff; }
+.hstate { font-size: 11.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
+.hstate.delivered { color: var(--green); border-color: #24483a; }
+.hstate.cancelled { color: #ffb4a2; border-color: #4a2b22; }
+.hitems { margin-top: 4px; font-size: 12.5px; color: var(--text); }
+.hmeta { display: flex; justify-content: space-between; margin-top: 4px; font-size: 12px; color: var(--muted); }
+
 .notice {
   margin: 8px 0 2px; padding: 8px 11px; border-radius: 9px;
   background: #241a12; border: 1px solid #4a3520; color: #ffcf9e; font-size: 13px;

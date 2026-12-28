@@ -5,6 +5,7 @@ import { cardsHtml } from './chat-view.js';
 import { cartNotices, placeFailureMessage, noticeText, stepQty, staleCartNotice, specialButtonState, dishActionState } from './cart-view.js';
 import { stepperNode, addNode } from './stepper.js';
 import { orderCardState } from './order-view.js';
+import { historyHtml } from './order-history.js';
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, cls, text) => {
@@ -584,6 +585,32 @@ async function browse() {
   if (!(data.restaurants ?? []).length) list.textContent = 'Nothing fits your filters in this city.';
 }
 
+/* --------------------------------------------------------------- account -- */
+
+/**
+ * The account panel: who this is, and what they have ordered.
+ *
+ * The orders are the session's own - the API scopes the query to the signed-in user,
+ * so a demo account shows its own history and nobody sees anyone else's. Read only: a
+ * past order is a record, and ordering again is the chat's job, through the same
+ * guarded cart path.
+ */
+async function showAccount() {
+  const card = $('#profile-card');
+  card.classList.toggle('hidden');
+  if (card.classList.contains('hidden')) return;
+  const allergens = profile.allergens?.length ? ` · no ${profile.allergens.join(', ')}` : '';
+  $('#profile-summary').textContent = `${profile.diet}${allergens} · ${profile.city}`;
+  const list = $('#history-list');
+  list.innerHTML = '<span class="muted small">loading…</span>';
+  try {
+    const data = await api('/api/orders');
+    list.innerHTML = historyHtml(data.orders ?? []);
+  } catch {
+    list.textContent = 'Could not load your orders just now. Try again in a moment.';
+  }
+}
+
 /* ------------------------------------------------------------------ boot -- */
 
 function bind() {
@@ -650,7 +677,8 @@ function bind() {
     refreshCart();
   };
   $('#btn-restaurants').onclick = browse;
-  $('#btn-profile').onclick = async () => {
+  $('#btn-profile').onclick = showAccount;
+  $('#btn-edit-profile').onclick = async () => {
     const diet = prompt('Diet: veg, jain, eggetarian or nonveg', profile.diet);
     if (!diet) return;
     const allergens = prompt('Allergens, comma separated (peanut, dairy, gluten, soy, egg, shellfish, tree_nut)', profile.allergens.join(', '));

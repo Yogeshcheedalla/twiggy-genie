@@ -294,6 +294,9 @@ export async function getOrder(userId, orderId) {
   if (!row) return null;
   const advanced = await advanceOrder(row);
   const { rows: items } = await query('SELECT * FROM order_items WHERE order_id = ?', [orderId]);
+  // The account list says which kitchen the order came from; the order row only
+  // carries its id.
+  const restaurant = await one('SELECT name FROM restaurants WHERE id = ?', [advanced.restaurant_id]);
   const plan = JSON.parse(advanced.sim_plan || '{}');
   const elapsed = minutesBetween(advanced.placed_at, nowIso());
   return {
@@ -301,6 +304,7 @@ export async function getOrder(userId, orderId) {
     code: orderCode(advanced.id),
     status: advanced.cancelled_at ? 'CANCELLED' : advanced.status,
     restaurant_id: advanced.restaurant_id,
+    restaurant: { id: advanced.restaurant_id, name: restaurant?.name ?? null },
     items: items.map((i) => ({ dish_id: i.dish_id, name: i.name, qty: Number(i.qty), unit_price: Number(i.unit_price), line_total: Number(i.line_total) })),
     totals: { subtotal: Number(advanced.subtotal), delivery_fee: Number(advanced.delivery_fee), taxes: Number(advanced.taxes), total: Number(advanced.total) },
     address_line: advanced.address_line,

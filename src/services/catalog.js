@@ -200,6 +200,32 @@ export async function searchRestaurants(options = {}) {
   results.sort((a, b) => b._score - a._score || a.eta_minutes - b.eta_minutes);
   const trimmed = results.slice(0, Math.min(Number(limit) || 10, 25)).map(({ _score, ...rest }) => rest);
 
+  // Nothing open, and that is the whole reason. The same search without the open
+  // filter has rows, so the catalogue is not missing the food - the hour is wrong.
+  // "No biryani options were found" at 09:30 is a false statement about the
+  // catalogue, and it is what the app said on the morning of the walkthrough.
+  if (!trimmed.length && open_only) {
+    const shut = await searchRestaurants({ ...options, open_only: false });
+    const whenOpen = (shut.restaurants ?? []).slice(0, 3);
+    if (whenOpen.length) {
+      const opensAt = whenOpen
+        .map((r) => String(r.open_hours ?? '').split('-')[0].trim())
+        .filter(Boolean)
+        .sort()[0] ?? null;
+      return {
+        restaurants: [],
+        count: 0,
+        closed_now: true,
+        opens_at: opensAt,
+        when_open: whenOpen,
+        applied_filters: {
+          city: cityName, cuisine, text: searchText, max_price, min_price, min_rating, max_eta_minutes, diet, exclude_allergens: allergens, open_only,
+        },
+        note: `Nothing in ${cityName} is open right now${opensAt ? ` - the kitchens open at ${opensAt}` : ''}. The catalogue is not missing anything: ${whenOpen.length} place(s) fit this request once they open, and they are in when_open.`,
+      };
+    }
+  }
+
   if (!trimmed.length && term && relax_term) {
     const without = await searchRestaurants({ ...options, cuisine: null, text: null, query: null, relax_term: false });
     if (without.restaurants?.length) {

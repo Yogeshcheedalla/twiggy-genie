@@ -25,7 +25,8 @@ const seeded = spawnSync(process.execPath, ['scripts/seed.js'], { cwd: ROOT, env
 assert.equal(seeded.status, 0, `seed failed: ${seeded.stderr}`);
 
 const { searchRestaurants } = await import('../src/services/catalog.js');
-const { buildFacts, factSheet, answerFromFacts } = await import('../src/agent/grounding.js');
+const { buildFacts, factSheet, answerFromFacts, contradictions } = await import('../src/agent/grounding.js');
+const { setClock } = await import('../src/domain/clock.js');
 
 const PROFILE = { diet: 'veg', allergens: [], city: 'Bengaluru', budget: 500 };
 
@@ -69,4 +70,49 @@ test('a city the catalogue does not cover is named, not called an empty search',
   const facts = buildFacts([{ name: 'search_restaurants', result: out }]);
   assert.match(factSheet(facts), /does not deliver in Ongole/);
   assert.match(answerFromFacts(facts), /does not deliver in Ongole/);
+});
+
+test('a search emptied by opening hours says so, instead of saying the catalogue lacks the food', async () => {
+  // 09:30 on the day of the walkthrough: every seeded kitchen opens at 10:00, so a
+  // search for biryani came back empty and the app said "no biryani options were
+  // found". The catalogue has biryani. The reason was the hour, and the reply has to
+  // give that reason without pretending the food does not exist.
+  setClock(() => new Date('2026-12-28T09:30:00+05:30'));
+  try {
+    const out = await searchRestaurants({ limit: 3, profile: PROFILE });
+    assert.deepEqual(out.restaurants, [], 'nothing is open to order from right now');
+    assert.equal(out.closed_now, true, 'the result carries the real reason');
+    assert.equal(out.opens_at, '10:00', 'and when the kitchens open');
+    assert.ok((out.when_open ?? []).length, 'and what will be available then');
+    assert.match(out.note, /not missing anything/);
+
+    const facts = buildFacts([{ name: 'search_restaurants', result: out }]);
+    const sheet = factSheet(facts);
+    assert.match(sheet, /open at 10:00/, 'the model is told the reason, not just the emptiness');
+    assert.match(sheet, /not missing anything/);
+
+    const answer = answerFromFacts(facts);
+    assert.match(answer, /10:00/);
+    assert.match(answer, /open/i);
+    assert.ok(answer.includes(out.when_open[0].name), 'the answer names a real place, not a hole');
+
+    // The other two sentences he saw, from the same cause.
+    for (const [opts, sentence] of [
+      [{ cuisine: 'South Indian' }, 'Sorry, no veg items were found in Bengaluru.'],
+      [{ cuisine: 'North Indian' }, 'Sorry, no non-veg Indian restaurants were found in Bengaluru that match your filters.'],
+    ]) {
+      const shut = await searchRestaurants({ ...opts, limit: 3, profile: PROFILE });
+      assert.equal(shut.closed_now, true, `the closed reason survives ${JSON.stringify(opts)}`);
+      const f = buildFacts([{ name: 'search_restaurants', result: shut }]);
+      assert.ok(contradictions(sentence, f).length > 0, `"${sentence}" is caught`);
+    }
+
+    const wrong = 'Sorry, no biryani options were found. Would you like to try a different dish or cuisine?';
+    const problems = contradictions(wrong, facts);
+    assert.ok(problems.some((p) => /opening hours/.test(p)), 'the wrong sentence is caught and replaced');
+    const right = 'Nothing is open in Bengaluru right now - the kitchens open at 10:00. Want me to plan it for then?';
+    assert.deepEqual(contradictions(right, facts), [], 'the right sentence is left alone');
+  } finally {
+    pinClock();
+  }
 });

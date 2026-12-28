@@ -25,6 +25,9 @@ export function buildFacts(calls = []) {
   const cartLines = [];
   const errors = [];
   const counts = { searches: 0, search_rows: 0, alternatives: 0, menus: 0, menu_dishes: 0 };
+  // A search that came back empty because the kitchens are closed. The reason is a
+  // fact of its own: the catalogue has the food, the hour does not.
+  const closedNow = [];
   // A city the catalogue does not cover. Recorded separately from an empty
   // search, because the answer to the user is different in kind.
   const unserved = [];
@@ -61,6 +64,23 @@ export function buildFacts(calls = []) {
         const rows = result.restaurants ?? [];
         counts.search_rows += rows.length;
         for (const row of rows) rememberRestaurant(row);
+        if (result.closed_now) {
+          const whenOpen = (result.when_open ?? []).map((row) => {
+            rememberRestaurant({ ...row, opens_now: false });
+            return {
+              name: row.name,
+              cuisine: row.cuisine ?? null,
+              cheapest_dish: row.cheapest_matching_dish ?? null,
+              eta_minutes: row.eta_minutes ?? null,
+              open_hours: row.open_hours ?? null,
+            };
+          });
+          closedNow.push({
+            city: result.applied_filters?.city ?? null,
+            opens_at: result.opens_at ?? null,
+            when_open: whenOpen,
+          });
+        }
         const alternatives = result.alternatives ?? [];
         if (alternatives.length) {
           counts.alternatives += alternatives.length;
@@ -111,6 +131,7 @@ export function buildFacts(calls = []) {
 
   return {
     unserved,
+    closedNow,
     restaurants: [...restaurants.values()],
     dishes: [...dishes.values()],
     cartLines,
@@ -136,6 +157,13 @@ export function factSheet(facts) {
   if (facts.unserved?.length) {
     const { city, served } = facts.unserved.at(-1);
     return `TOOL RESULT THIS TURN: Twiggy does not deliver in ${city ?? 'that city'} yet. The catalogue covers ${served.join(', ')}. There are no restaurants to offer in ${city ?? 'that city'}; say so plainly and name the cities Twiggy does serve. Do not offer a restaurant anywhere else as if it were nearby.`;
+  }
+  if (facts.closedNow?.length) {
+    const { city, opens_at, when_open } = facts.closedNow.at(-1);
+    const list = when_open
+      .map((r) => `${r.name}${r.cuisine ? ` (${r.cuisine})` : ''}${r.cheapest_dish != null ? `, from ${rupee(r.cheapest_dish)}` : ''}`)
+      .join('; ');
+    return `TOOL RESULT THIS TURN: nothing in ${city ?? 'that city'} is open right now${opens_at ? ` - the kitchens open at ${opens_at}` : ''}. The catalogue is not missing anything. These fit the request once they open: ${list}. Say plainly that the kitchens are closed until ${opens_at ?? 'they open'} and offer to plan the order for then. Never say the catalogue has no such dish, cuisine or restaurant: it does.`;
   }
   if (factsAreEmpty(facts)) {
     return 'TOOL RESULTS THIS TURN: none yet. You have no facts. Call a tool before you state anything about a restaurant, a dish, a price or an ETA.';
@@ -183,6 +211,8 @@ const NOTHING_MATCHED = /no (?:restaurants?|places?|dishes|options|results|match
  * not the phrasing. Word boundaries matter here - without them "North Indian"
  * would satisfy `no`.
  */
+const ABSENT_CLAIM = /\b(?:no|nothing|none|couldn'?t|could not|can'?t|cannot|don'?t have|doesn'?t have)\b[^.!?]{0,90}\b(?:found|available|match|matches|matched|listed|serve|serves|have|has|carry|carries|options?|items?|dishes?|restaurants?|places?)\b/i;
+
 const SAYS_NOT_A_MATCH = /\b(?:no|not|nothing|none|couldn'?t|could not|can'?t|cannot|don'?t|doesn'?t|isn'?t|won'?t)\b[^.!?]{0,80}\b(?:match|matches|matched|list|lists|listed|listing|called|named|catalogue|catalog|have|has|serve|serves|find|found|carry|carries|dish|dishes)\b/i;
 
 /**
@@ -205,6 +235,14 @@ export function contradictions(reply, facts) {
   // put the places that fit everything else in `alternatives`, and the reply offers
   // them as the answer. "chicken biryani" is not in this catalogue, and "here are
   // the closest matches" reads as a broken search instead of a dish that is absent.
+  // The same lie in its opening-hours shape: "no biryani options were found" while
+  // the catalogue has biryani and the kitchens simply open at 10:00. Decidable from
+  // the payload, so it is checked rather than hoped for.
+  const saysWhy = /\b(?:open|opens|opening|closed|shut|hours)\b|\b\d{1,2}:\d{2}\b/i.test(text);
+  if (facts.closedNow?.length && !saysWhy && ABSENT_CLAIM.test(text)) {
+    const opens = facts.closedNow.at(-1).opens_at;
+    problems.push(`said the food was missing while the only reason was opening hours${opens ? ` (the kitchens open at ${opens})` : ''}`);
+  }
   const alternatives = facts.restaurants.filter((r) => r.alternative_for);
   if (alternatives.length && facts.counts.search_rows === 0) {
     const term = String(alternatives[0].alternative_for ?? 'that word');
@@ -261,6 +299,12 @@ export function answerFromFacts(facts, { city } = {}) {
   if (facts.orders.length) {
     const order = facts.orders.at(-1);
     return `Ordered. ${order.code}${order.restaurant ? ` from ${order.restaurant}` : ''}${order.total ? `, ${rupee(order.total)}` : ''}.`;
+  }
+  if (facts.closedNow?.length) {
+    const { city: where, opens_at, when_open } = facts.closedNow.at(-1);
+    const list = when_open.slice(0, 3).map((r) => describeRestaurant(r, facts)).join('; ');
+    const shut = opens_at ? `the kitchens open at ${opens_at}` : 'the kitchens are closed';
+    return `Nothing is open in ${where ?? city ?? 'that city'} right now - ${shut}. The catalogue has what you asked for; once it opens: ${list}. Want me to plan the order for then?`;
   }
   const alternatives = facts.restaurants.filter((r) => r.alternative_for);
   const matched = facts.restaurants.filter((r) => !r.alternative_for);

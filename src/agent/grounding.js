@@ -594,7 +594,18 @@ export function stripRepeatedList(text, cards) {
     while (end < lines.length && lines[end].trim()
       && (isTable ? lines[end].includes('|') : /^\s*(?:[-*+\u2022]|\d{1,2}[.)])\s+/.test(lines[end]))) end += 1;
     const block = lines.slice(i, end).join('\n');
-    if (repeatsCards(block, names)) { i = end - 1; continue; }
+    if (repeatsCards(block, names)) {
+      // The intro said "Here are some restaurants in Bengaluru:" and now has
+      // nothing to introduce. A full stop reads as a sentence; a dangling colon
+      // reads as a bug.
+      for (let back = kept.length - 1; back >= 0; back -= 1) {
+        if (!kept[back].trim()) continue;
+        kept[back] = kept[back].replace(/:\s*$/, '.');
+        break;
+      }
+      i = end - 1;
+      continue;
+    }
     kept.push(...lines.slice(i, end));
     i = end - 1;
   }

@@ -199,9 +199,11 @@ test('a bullet list that repeats the cards is dropped; the sentences around it s
     'Which one would you like to see the menu for?',
   ].join('\n');
   const out = stripRepeatedList(text, cards);
-  assert.match(out, /Here are some restaurants in Bengaluru:/, 'the intro is the model and stays');
+  assert.match(out, /Here are some restaurants in Bengaluru\./, 'the intro is the model and stays');
   assert.match(out, /Which one would you like to see the menu for\?/, 'so is the question');
   assert.doesNotMatch(out, /Sweet Corner 85|Chaat Hub 1/, 'the names are the cards job');
+  assert.match(out, /Here are some restaurants in Bengaluru\./, 'a colon with nothing under it becomes a full stop');
+  assert.doesNotMatch(out, /Bengaluru:\n/, 'no dangling colon');
 });
 
 test('a list that is not the cards is left alone', () => {

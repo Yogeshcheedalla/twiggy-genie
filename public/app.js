@@ -1,7 +1,7 @@
 /* Twiggy Genie UI. No framework, no build step: fetch, DOM, one SSE reader. */
 
 import { renderMarkdown } from './markdown.js';
-import { cartNotices, placeFailureMessage, noticeText } from './cart-view.js';
+import { cartNotices, placeFailureMessage, noticeText, stepQty, canStep } from './cart-view.js';
 import { orderCardState } from './order-view.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -261,12 +261,24 @@ function renderCart(cart) {
     line.append(left);
     const right = el('div');
     right.append(el('span', null, rupees(item.line_total)));
+    // +/- go through the same server path the chat uses (PATCH /api/cart/items/:id),
+    // and the panel is redrawn from the server's answer: the totals, the delivery
+    // fee, the tax and the budget warning are the server's, never the browser's.
+    const stepper = el('span', 'stepper');
+    const minus = el('button', 'step', '-');
+    minus.title = 'One fewer';
+    minus.disabled = !canStep(item.qty, -1);
+    minus.onclick = () => setQty(item.dish_id, stepQty(item.qty, -1));
+    const count = el('span', 'qty-num', String(item.qty));
+    const plus = el('button', 'step', '+');
+    plus.title = 'One more';
+    plus.disabled = !canStep(item.qty, 1);
+    plus.onclick = () => setQty(item.dish_id, stepQty(item.qty, 1));
+    stepper.append(minus, count, plus);
+    right.append(stepper);
     const rm = el('button', 'rm', '×');
     rm.title = 'Remove';
-    rm.onclick = async () => {
-      await api(`/api/cart/items/${item.dish_id}`, { method: 'DELETE' });
-      refreshCart();
-    };
+    rm.onclick = () => removeLine(item.dish_id);
     right.append(rm);
     line.append(right);
     body.append(line);
@@ -305,6 +317,32 @@ function showNotice(cartLines = []) {
 async function refreshCart() {
   const data = await api('/api/cart');
   renderCart(data);
+}
+
+/** Change one line's quantity on the server, then draw whatever the server says. */
+async function setQty(dishId, qty) {
+  try {
+    const cart = await api(`/api/cart/items/${dishId}`, { method: 'PATCH', body: { qty } });
+    placeFailure = '';
+    renderCart(cart);
+  } catch (err) {
+    placeFailure = placeFailureMessage(err);
+    toast(err.message);
+    await refreshCart().catch(() => {});
+  }
+}
+
+/** Drop one line on the server, then draw whatever the server says. */
+async function removeLine(dishId) {
+  try {
+    const cart = await api(`/api/cart/items/${dishId}`, { method: 'DELETE' });
+    placeFailure = '';
+    renderCart(cart);
+  } catch (err) {
+    placeFailure = placeFailureMessage(err);
+    toast(err.message);
+    await refreshCart().catch(() => {});
+  }
 }
 
 /** The human path through the same capability: preview, then place with the id. */

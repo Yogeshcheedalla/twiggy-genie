@@ -37,3 +37,18 @@ export function placeFailureMessage(err) {
 export function noticeText({ cartLines = [], placeFailure = '' } = {}) {
   return [...cartLines, placeFailure].map((line) => String(line ?? '').trim()).filter(Boolean).join(' ');
 }
+
+/** Quantity limits, the same ones the server enforces in add_to_cart and updateLine. */
+export const QTY_MIN = 1;
+export const QTY_MAX = 20;
+
+/** The quantity one step of +/- asks the server for, clamped to the limits. */
+export function stepQty(qty, delta) {
+  return Math.min(QTY_MAX, Math.max(QTY_MIN, Number(qty) + Number(delta)));
+}
+
+/** Whether that step is allowed at all, so the button can be disabled rather than refused. */
+export function canStep(qty, delta) {
+  const next = Number(qty) + Number(delta);
+  return next >= QTY_MIN && next <= QTY_MAX;
+}

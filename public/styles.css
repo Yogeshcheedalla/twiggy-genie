@@ -171,6 +171,11 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 .rest b { font-weight: 600; }
 .rest .meta { color: var(--muted); font-size: 12px; display: flex; gap: 10px; margin-top: 2px; }
 
+.stepper { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; }
+.step { width: 20px; height: 20px; border-radius: 6px; border: 1px solid var(--line); background: #12181f; color: #dfe6ee; font-size: 13px; line-height: 1; padding: 0; }
+.step:disabled { opacity: .35; }
+.qty-num { min-width: 14px; text-align: center; font-size: 12.5px; }
+
 .notice {
   margin: 8px 0 2px; padding: 8px 11px; border-radius: 9px;
   background: #241a12; border: 1px solid #4a3520; color: #ffcf9e; font-size: 13px;

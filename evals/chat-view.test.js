@@ -93,6 +93,16 @@ test('a refused tool call reads as refused, and the trace is one block', () => {
   assert.match(html, /1 dish/, 'a menu summary counts the dishes');
 });
 
+test('a call and its result are one line, not two', () => {
+  const html = traceHtml([
+    { type: 'tool_call', name: 'search_restaurants', args: { city: 'Bengaluru' } },
+    { type: 'tool_result', name: 'search_restaurants', result: { ok: true, count: 10, restaurants: [] } },
+  ]);
+  assert.equal((html.match(/class="tline"/g) ?? []).length, 1, 'one call, one line');
+  assert.match(html, /1 tool call/, 'and the label counts calls');
+  assert.match(html, /10 places/, 'the line carries the result, not the empty call');
+});
+
 test('a dish row carries the control that adds it', () => {
   const html = dishCards({
     restaurant: { name: 'Chaat Hub 1' },

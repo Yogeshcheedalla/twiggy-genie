@@ -144,9 +144,39 @@ export function traceLine(event) {
     + `<details class="tjson"><summary>json</summary><pre>${escapeHtml(payload.slice(0, 4000))}</pre></details></div>`;
 }
 
+/**
+ * One line per call.
+ *
+ * The stream carries a tool_call and then a tool_result for each call, and both
+ * were drawn: one search read as "2 tool calls", the first line built from the
+ * call's own arguments and so saying "0 places" about a search that returned ten.
+ * A call is its result. A call still waiting for one keeps its line, because that
+ * is where a turn stopped.
+ */
+export function traceLines(events = []) {
+  const list = (events ?? []).filter((event) => event?.name);
+  const lines = [];
+  const waiting = new Map();
+  for (const event of list) {
+    if (event.type === 'tool_result') {
+      const at = waiting.get(event.name);
+      if (at !== undefined) {
+        lines[at] = event;
+        waiting.delete(event.name);
+      } else {
+        lines.push(event);
+      }
+    } else {
+      waiting.set(event.name, lines.length);
+      lines.push(event);
+    }
+  }
+  return lines;
+}
+
 /** The whole trace for one turn, folded into a footnote under the answer. */
 export function traceHtml(events = []) {
-  const list = (events ?? []).filter((event) => event?.name);
+  const list = traceLines(events);
   if (!list.length) return '';
   const label = `${list.length} tool call${list.length === 1 ? '' : 's'}`;
   return `<div class="footnote"><span class="flabel">${label}</span>${list.map(traceLine).join('')}</div>`;
